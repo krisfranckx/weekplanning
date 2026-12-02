@@ -4,7 +4,7 @@
 
   const L = window.Logica;
   const OPSLAG_SLEUTEL = 'weekplanning.v1';
-  const APP_VERSIE = '29 (2 dec 2026)';
+  const APP_VERSIE = '30 (2 dec 2026)';
   const AGENDA_SLEUTEL = 'weekplanning.agenda';
   const AGENDA_INTERVAL = 15 * 60 * 1000; // agenda hoogstens om de 15 minuten opnieuw ophalen
 
@@ -1572,7 +1572,7 @@
 
   function lezerBanner() {
     if (!staat.voorbeeld) return '';
-    return '<div class="kaart voorbeeld-balk"><span>' + ic('oog') + 'Zo ziet <strong>' + e(lezerNaam()) + '</strong> het. Ze kan niets wijzigen.</span>' +
+    return '<div class="kaart voorbeeld-balk"><span>' + ic('oog') + '<span>Zo ziet <strong>' + e(lezerNaam()) + '</strong> het. Ze kan niets wijzigen.</span></span>' +
       '<button class="knop secundair klein-knop" data-actie="voorbeeld-uit">Sluiten</button></div>';
   }
 
@@ -1668,13 +1668,15 @@
       const ingr = ingredientenVoor(s);
       const wat = dag.eten.wat || ingr.gerecht;
       html += '<div class="kaart eten' + (kok ? ' getint' : '') + '"' + (kok ? ' style="--kleur:' + e(kok.kleur) + '"' : '') + '>' +
-        '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + (zelf ? 'jij' : e(kok.naam)) + '</span>' : '') + '</div>' +
+        '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + (zelf && !staat.voorbeeld ? 'jij' : e(kok.naam)) + '</span>' : '') + '</div>' +
         '<p class="groot">' + (wat ? e(wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p>' +
         (ingr.lijst.length ? '<p class="klein-grijs ingr-kop">' + ic('winkel', 'mini') + 'Nodig</p>' + lijstHtml(ingr.lijst) : '') +
         (zelf && !staat.voorbeeld
           ? '<div class="knoppen"><button class="knop secundair" data-actie="ingredienten" data-datum="' + e(s) + '">' + ic('winkel') +
             (ingr.lijst.length ? 'Ingrediënten aanpassen' : 'Ingrediënten doorgeven') + '</button></div>'
-          : '') + '</div>';
+          : zelf
+            ? '<p class="uitleg">' + ic('winkel', 'mini') + 'Hier staat bij ' + e(ov.naam || 'Moeke') + ' de knop <strong>Ingrediënten doorgeven</strong>.</p>'
+            : '') + '</div>';
     }
     const iets = Object.keys(dag).some(k => k !== 'vakantie') || todos.length;
     if (!iets) html += lezerLeeg(dag.vakantie ? dag.vakantie + '. Verder niets gedeeld voor deze dag.' : 'Niets gedeeld voor deze dag.');
