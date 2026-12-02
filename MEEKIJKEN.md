@@ -47,6 +47,10 @@ wat er nodig is (één per lijn). Jullie zien dat meteen:
 - op **Vandaag** in de kaart *Boodschappen voor Moeke* (voor de komende 6 dagen),
 - in de kaart Avondeten van die dag, en met een winkelkarretje in de weekweergave.
 
+Op **zaterdagochtend** krijgen jullie ook een pushmelding *Boodschappen voor Moeke* met wat ze doorgaf
+voor zondag tot en met de zaterdag erna. Die komt op het uur van jullie ochtendmelding, op elk toestel
+waar meldingen aan staan (zie [MELDINGEN.md](MELDINGEN.md)).
+
 Dit is het enige wat Moeke kan invullen. Supabase laat het alleen toe voor een dag waarop zij volgens
 jullie planning kookt (functie `bewaar_ingredienten`); rechtstreeks in een tabel schrijven kan ze niet.
 

@@ -148,3 +148,21 @@ test('naam van de meekijker in de titel telt ook', () => {
   ov = Z.maakOverzicht(d, { vandaag: woensdag });
   assert.deepEqual(ov.todos, []);
 });
+
+test('zaterdagmelding met de boodschappen van de meekijker', () => {
+  const d = L.standaardData();
+  d.leden.push({ id: 'moeke', naam: 'Moeke', rol: 'andere', kleur: '#123456' });
+  d.lezer = { aan: true, lid: 'moeke' };
+  const lijsten = {
+    '2026-12-07': { gerecht: 'Lasagne', lijst: ['gehakt', 'tomaten'] },
+    '2026-12-14': { gerecht: '', lijst: ['prei'] },
+    '2026-12-08': { gerecht: 'Soep', lijst: [] }
+  };
+  const zaterdag = new Date(2026, 11, 5);
+  assert.deepEqual(L.boodschappenMelding(d, lijsten, zaterdag), {
+    titel: 'Boodschappen voor Moeke', tekst: 'ma 7 dec (Lasagne): gehakt, tomaten'
+  });
+  assert.equal(L.boodschappenMelding(d, lijsten, new Date(2026, 11, 4)), null, 'alleen op zaterdag');
+  assert.equal(L.boodschappenMelding(d, {}, zaterdag), null);
+  assert.match(L.boodschappenMelding(d, lijsten, new Date(2026, 11, 12)).tekst, /ma 14 dec: prei/);
+});
