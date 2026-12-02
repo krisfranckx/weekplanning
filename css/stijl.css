@@ -638,3 +638,30 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .afval-lijst li + li { border-top: 1px solid var(--lijn); }
 .afval-lijst button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .afval-kaart .vinkje { margin-top: 8px; }
+
+/* ---------- Meekijken (bv. Moeke) ---------- */
+.oog { display: inline-flex; align-items: center; }
+.oog .ic.mini { color: var(--accent); margin-right: 0; }
+.todo-meta .oog { margin-right: 10px; }
+.lezer-vink { margin: 16px 0 4px; font-size: .95rem; color: var(--tekst); }
+.lezer-vink .ic.mini { color: var(--accent); }
+p.lezer-vink { color: var(--grijs); font-size: .88rem; }
+.lezer-kaart .vinkje { margin: 8px 0; align-items: flex-start; }
+.lezer-kaart .vinkje input { flex: none; }
+.lezer-kaart .klein-grijs .ic.mini, .lezer-kaart .uitleg .ic.mini { color: var(--accent); }
+.lezer-kaart .rij-toevoegen { margin-top: 8px; }
+.voorbeeld-balk {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px;
+  background: var(--accent-zacht); border-color: var(--accent-rand); color: var(--tekst); font-size: .9rem;
+}
+.voorbeeld-balk > span { display: flex; align-items: center; gap: 8px; }
+.voorbeeld-balk > span .ic { color: var(--accent); }
+.acts-kaart.zonder-plus > .activiteiten { padding-right: 0; }
+.act-rij { display: flex; gap: 10px; align-items: baseline; padding: 11px 0; }
+.acts-kaart .act-rij .tijd { width: 3em; flex: none; }
+.lezer-school .school-wie { text-align: right; font-weight: 650; }
+.lezer-school .school-rij.getint .school-tijd { margin-left: 0; text-align: left; }
+.todo-vink.alleen-lezen { cursor: default; }
+.todo-vink.alleen-lezen .vak { border-style: dashed; }
+.todo.klaar .todo-vink.alleen-lezen .vak { background: var(--succes); border: 2px solid var(--succes); color: #fff; }
+.eten .kookt { margin: 0; font-size: .82rem; }

@@ -7,6 +7,8 @@
  *   Lukt dat niet (offline), dan blijft ze "wachtend" en gaat ze mee zodra er weer verbinding is.
  * - Wijzigingen van de partner komen binnen via Supabase Realtime.
  * - Bij een conflict (beide toestellen offline gewijzigd) wint de laatste die verstuurt.
+ * - Een meekijker (rol 'lezer', bv. Moeke) leest alleen de tabel `lezer_planning`: het overzicht
+ *   dat de ouders voor haar klaarzetten. Ze kan niets versturen.
  */
 (function (root) {
   'use strict';
@@ -15,11 +17,13 @@
   const STAAT_SLEUTEL = 'weekplanning.sync';
   const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js';
   const TABEL = 'planning';
+  const LEZER_TABEL = 'lezer_planning';
   const RIJ = 1;
 
   let opties = null;      // { haalData, opNieuweData, opStatus }
   let client = null;
   let kanaal = null;
+  let lezerKanaal = null;
   let gebruiker = null;
   let status = { soort: 'uit', tekst: 'Niet gedeeld' };
   let verzendTimer = null;
@@ -51,6 +55,11 @@
 
   function config() {
     return leesJson(CONFIG_SLEUTEL);
+  }
+
+  /** 'ouder', 'lezer' of null (nog niet ingelogd of nog niet gekend). Blijft bewaard voor offline. */
+  function rol() {
+    return syncStaat().rol || null;
   }
 
   function zetStatus(soort, tekst) {
@@ -94,7 +103,7 @@
   }
 
   async function verstuur() {
-    if (!client || !gebruiker || bezig) return;
+    if (!client || !gebruiker || bezig || rol() === 'lezer') return;
     if (!navigator.onLine) { zetStatus('offline', 'Offline: wordt gedeeld zodra er verbinding is'); return; }
     bezig = true;
     try {
@@ -135,9 +144,67 @@
     console.warn('Synchronisatie:', fout);
   }
 
+  /** Na het inloggen: rol opvragen en dan de planning (ouder) of het overzicht (meekijker) ophalen. */
+  async function naLogin() {
+    if (!client || !gebruiker) return;
+    let r = 'ouder';
+    try {
+      const { data, error } = await client.rpc('mijn_rol');
+      if (error) {
+        // Oudere opzet.sql zonder meekijkers: iedereen in "toegelaten" is ouder.
+        if (!/mijn_rol|function|schema cache/i.test(error.message || '')) throw error;
+      } else if (data === 'lezer' || (data == null && rol() === 'lezer')) {
+        // Ook een meekijker die (nog) geen toegang meer heeft, blijft meekijker: ze ziet dan niets.
+        r = 'lezer';
+      }
+    } catch (fout) {
+      // Offline: wat we vorige keer wisten.
+      if (rol()) r = rol();
+    }
+    const oud = rol();
+    zetSyncStaat({ rol: r, verwacht: null });
+    if (oud !== r && opties && opties.opRol) opties.opRol(r);
+    if (r === 'lezer') await haalLezerOp();
+    else await synchroniseer();
+  }
+
+  /** Bij de meekijker: het overzicht ophalen en live volgen. */
+  async function haalLezerOp() {
+    if (!client || !gebruiker) return;
+    zetStatus('bezig', 'Verbinden…');
+    try {
+      const { data, error } = await client.from(LEZER_TABEL).select('data, bijgewerkt').eq('id', RIJ).maybeSingle();
+      if (error) throw error;
+      if (opties.opLezerData) opties.opLezerData(data ? data.data : null, data ? data.bijgewerkt : null);
+      zetStatus('ok', 'Bijgewerkt');
+      luisterLezer();
+    } catch (fout) {
+      meldFout(fout);
+    }
+  }
+
+  function luisterLezer() {
+    if (lezerKanaal || !client) return;
+    lezerKanaal = client
+      .channel('weekplanning-lezer')
+      .on('postgres_changes', { event: '*', schema: 'public', table: LEZER_TABEL }, payload => {
+        const rij = payload.new;
+        if (!rij || !rij.data || rol() !== 'lezer') return;
+        if (opties.opLezerData) opties.opLezerData(rij.data, rij.bijgewerkt);
+      })
+      .subscribe();
+  }
+
+  /** Opnieuw ophalen (online gekomen, app weer geopend). */
+  function opnieuw() {
+    if (!gebruiker) return;
+    if (rol() === 'lezer') haalLezerOp();
+    else synchroniseer();
+  }
+
   /** Haal de gedeelde planning op en beslis wie gelijk heeft. */
   async function synchroniseer() {
-    if (!client || !gebruiker) return;
+    if (!client || !gebruiker || rol() === 'lezer') return;
     zetStatus('bezig', 'Verbinden…');
     try {
       const op = await haalOp();
@@ -180,7 +247,9 @@
 
   function stopLuisteren() {
     if (kanaal && client) client.removeChannel(kanaal);
+    if (lezerKanaal && client) client.removeChannel(lezerKanaal);
     kanaal = null;
+    lezerKanaal = null;
   }
 
   // ---------- Publieke functies ----------
@@ -191,12 +260,12 @@
       opties = o;
       syncStaat();
       // Altijd luisteren: delen kan later in deze sessie aangezet worden.
-      root.addEventListener('online', () => { if (gebruiker) synchroniseer(); });
+      root.addEventListener('online', opnieuw);
       root.addEventListener('offline', () => {
         if (config()) zetStatus('offline', 'Offline: wordt gedeeld zodra er verbinding is');
       });
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && gebruiker) synchroniseer();
+        if (!document.hidden) opnieuw();
       });
       if (!config()) { zetStatus('uit', 'Niet gedeeld'); return; }
       try {
@@ -204,7 +273,7 @@
         const { data } = await client.auth.getSession();
         gebruiker = data && data.session ? data.session.user : null;
         if (!gebruiker) { zetStatus('afgemeld', 'Log in om te delen'); return; }
-        await synchroniseer();
+        await naLogin();
       } catch (fout) {
         meldFout(fout);
       }
@@ -262,14 +331,32 @@
 
     /** Na elke lokale wijziging aanroepen. */
     gewijzigd() {
-      if (!config()) return;
+      if (!config() || rol() === 'lezer') return;
       zetSyncStaat({ wachtend: true });
       if (!gebruiker) return;
       clearTimeout(verzendTimer);
       verzendTimer = setTimeout(verstuur, 600);
     },
 
+    /**
+     * Ouders: het overzicht voor de meekijker bewaren. Geeft null als het lukte, anders een
+     * foutmelding (bv. opzet.sql nog niet opnieuw uitgevoerd).
+     */
+    async bewaarLezerOverzicht(overzicht) {
+      if (!client || !gebruiker || rol() !== 'ouder') return 'Niet ingelogd als ouder';
+      if (!navigator.onLine) return 'Offline';
+      const { error } = await client.from(LEZER_TABEL).upsert({ id: RIJ, data: overzicht, bijgewerkt: new Date().toISOString() });
+      if (!error) return null;
+      if (/lezer_planning|relation|schema cache/i.test(error.message || '')) return 'Voer eerst het bijgewerkte supabase/opzet.sql opnieuw uit in Supabase';
+      return error.message || 'Er ging iets mis';
+    },
+
+    /** Werd dit toestel gekoppeld met een link voor een meekijker? (dan een eenvoudig inlogscherm) */
+    verwachtLezer() { return syncStaat().verwacht === 'lezer'; },
+    vergeetLezer() { zetSyncStaat({ verwacht: null }); },
+
     status() { return status; },
+    rol() { return rol(); },
     config() { return config(); },
     gebruiker() { return gebruiker; },
 
@@ -284,7 +371,7 @@
       client = null;
       gebruiker = null;
       schrijfJson(CONFIG_SLEUTEL, { url: url, sleutel: sleutel });
-      zetSyncStaat({ laatsteSync: null });
+      zetSyncStaat({ laatsteSync: null, rol: null });
       zetStatus('afgemeld', 'Log in om te delen');
     },
 
@@ -294,7 +381,8 @@
       client = null;
       gebruiker = null;
       schrijfJson(CONFIG_SLEUTEL, null);
-      zetSyncStaat({ laatsteSync: null, wachtend: false });
+      zetSyncStaat({ laatsteSync: null, wachtend: false, rol: null, verwacht: null });
+      if (opties && opties.opRol) opties.opRol(null);
       zetStatus('uit', 'Niet gedeeld');
     },
 
@@ -303,7 +391,7 @@
       const { data, error } = await client.auth.signInWithPassword({ email: email, password: wachtwoord });
       if (error) throw vertaalAuthFout(error);
       gebruiker = data.user;
-      await synchroniseer();
+      await naLogin();
     },
 
     async registreren(email, wachtwoord) {
@@ -312,7 +400,7 @@
       if (error) throw vertaalAuthFout(error);
       if (data.session) {
         gebruiker = data.user;
-        await synchroniseer();
+        await naLogin();
         return 'ingelogd';
       }
       return 'bevestigen'; // e-mailbevestiging staat aan in Supabase
@@ -322,14 +410,17 @@
       stopLuisteren();
       if (client) await client.auth.signOut();
       gebruiker = null;
+      const wasLezer = rol() === 'lezer';
+      zetSyncStaat({ rol: null, verwacht: wasLezer ? 'lezer' : null });
+      if (opties && opties.opRol) opties.opRol(null);
       zetStatus('afgemeld', 'Log in om te delen');
     },
 
-    /** Link voor de partner: vult project-URL en sleutel automatisch in. */
-    koppelLink() {
+    /** Link voor de partner (of met lezer = true: voor de meekijker). Vult project-URL en sleutel in. */
+    koppelLink(lezer) {
       const c = config();
       if (!c) return null;
-      const code = btoa(JSON.stringify({ u: c.url, k: c.sleutel }));
+      const code = btoa(JSON.stringify(lezer ? { u: c.url, k: c.sleutel, r: 'lezer' } : { u: c.url, k: c.sleutel }));
       return location.origin + location.pathname + '#koppel=' + encodeURIComponent(code);
     },
 
@@ -353,6 +444,7 @@
         const c = JSON.parse(atob(decodeURIComponent(code)));
         if (!c || !c.u || !c.k) return false;
         Sync.zetConfig(c.u, c.k);
+        zetSyncStaat({ verwacht: c.r === 'lezer' ? 'lezer' : null });
         return true;
       } catch (e) {
         return false;

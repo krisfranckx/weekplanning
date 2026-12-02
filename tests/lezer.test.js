@@ -1,0 +1,134 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const L = require('../js/logica.js');
+const Z = require('../js/lezer.js');
+
+const woensdag = new Date(2026, 11, 2); // 2 december 2026
+
+function gezin() {
+  const d = L.standaardData();
+  d.leden.push({ id: 'moeke', naam: 'Moeke', rol: 'andere', kleur: '#123456' });
+  L.bewaarActiviteit(d, woensdag, { titel: 'Zwemles', tijd: '14:00', wie: ['kind1'] }, 'week');
+  L.bewaarActiviteit(d, woensdag, { titel: 'Tandarts', tijd: '16:00', wie: ['kind2'], lezer: true }, 'dag');
+  L.bewaarActiviteit(d, woensdag, { titel: 'Polly logeert', tijd: '18:00', wie: ['moeke', 'kind2'] }, 'dag');
+  L.bewaarTodo(d, { titel: 'Cadeau kopen', deadline: '2026-12-05', wie: 'ouder1' });
+  L.bewaarTodo(d, { titel: 'Taart bakken', deadline: '2026-12-06', wie: 'moeke' });
+  L.bewaarTodo(d, { titel: 'Turnzak meegeven', deadline: '2026-12-03', wie: 'ouder2', lezer: true });
+  L.zetVeld(d, woensdag, 'halen', { wie: 'moeke', tijd: '12:05' }, 'dag');
+  return d;
+}
+
+test('standaard ziet de meekijker niets', () => {
+  const d = gezin();
+  assert.deepEqual(Z.maakOverzicht(d, { vandaag: woensdag }), { v: 1, uit: true });
+  // Aan, zonder onderdelen en zonder gekoppeld gezinslid: alleen wat apart aangevinkt is.
+  d.lezer = { aan: true };
+  const ov = Z.maakOverzicht(d, { vandaag: woensdag });
+  assert.deepEqual(Object.keys(ov.dagen), ['2026-12-02']);
+  assert.deepEqual(ov.dagen['2026-12-02'].acts.map(a => a.titel), ['Tandarts']);
+  assert.deepEqual(ov.todos.map(t => t.titel), ['Turnzak meegeven']);
+  assert.deepEqual(Object.keys(ov.leden).sort(), ['kind2', 'ouder2']);
+  // Niets apart aangevinkt: helemaal niets
+  const leeg = L.standaardData();
+  leeg.lezer = { aan: true };
+  L.bewaarTodo(leeg, { titel: 'Geheim', deadline: '2026-12-03' });
+  const niets = Z.maakOverzicht(leeg, { vandaag: woensdag });
+  assert.deepEqual(niets.dagen, {});
+  assert.deepEqual(niets.todos, []);
+});
+
+test('apart aangevinkt en alles waar de meekijker bij staat', () => {
+  const d = gezin();
+  d.lezer = { aan: true, lid: 'moeke' };
+  const ov = Z.maakOverzicht(d, { vandaag: woensdag });
+  const dag = ov.dagen['2026-12-02'];
+  assert.deepEqual(dag.acts.map(a => a.titel), ['Tandarts', 'Polly logeert']); // geen zwemles
+  assert.deepEqual(dag.halen, { wie: 'moeke', tijd: '12:05' });
+  assert.equal(dag.brengen, undefined);
+  assert.equal(dag.eten, undefined);
+  assert.deepEqual(ov.todos.map(t => t.titel), ['Turnzak meegeven', 'Taart bakken']);
+  assert.equal(ov.naam, 'Moeke');
+  assert.ok(ov.leden.moeke && ov.leden.kind2 && ov.leden.ouder2);
+  assert.equal(ov.leden.kind1, undefined, 'wie niet voorkomt, staat er ook niet in');
+  // De volgende woensdag: zwemles is niet gedeeld, dus niets
+  assert.equal(ov.dagen['2026-12-09'], undefined);
+  assert.equal(ov.van, '2026-11-30');
+  assert.equal(ov.tot, '2027-01-31');
+});
+
+test('zonder "alles waar ze bij staat" alleen wat apart aangevinkt is', () => {
+  const d = gezin();
+  d.lezer = { aan: true, lid: 'moeke', metLid: false };
+  const ov = Z.maakOverzicht(d, { vandaag: woensdag });
+  assert.deepEqual(ov.dagen['2026-12-02'].acts.map(a => a.titel), ['Tandarts']);
+  assert.equal(ov.dagen['2026-12-02'].halen, undefined);
+  assert.deepEqual(ov.todos.map(t => t.titel), ['Turnzak meegeven']);
+});
+
+test('hele onderdelen zichtbaar maken', () => {
+  const d = gezin();
+  L.zetWerk(d, woensdag, 'ouder1', 'thuis', 'week');
+  L.zetVeld(d, woensdag, 'eten', { wat: 'Pizza', kok: 'ouder2' }, 'dag');
+  d.lezer = { aan: true, alles: { brengen: true, werk: true, activiteiten: true, todos: true, eten: true } };
+  const ov = Z.maakOverzicht(d, { vandaag: woensdag });
+  const dag = ov.dagen['2026-12-02'];
+  assert.equal(dag.acts.length, 3);
+  assert.ok(dag.brengen && dag.halen);
+  assert.deepEqual(dag.werk, { ouder1: 'thuis' });
+  assert.deepEqual(dag.eten, { wat: 'Pizza', kok: 'ouder2' });
+  assert.equal(ov.todos.length, 3);
+  // Kerstvakantie: geen brengen, wel de naam van de vakantie
+  assert.equal(ov.dagen['2026-12-23'].vakantie, 'Kerstvakantie');
+  assert.equal(ov.dagen['2026-12-23'].brengen, undefined);
+  // Zaterdag: geen thuis/kantoor
+  assert.equal((ov.dagen['2026-12-05'] || {}).werk, undefined);
+});
+
+test('afspraken uit de agenda: per reeks of allemaal', () => {
+  const d = gezin();
+  d.lezer = { aan: true };
+  const agenda = datum => L.datumSleutel(datum) === '2026-12-04'
+    ? [{ uid: 'a1', titel: 'Kerstmarkt', tijd: '19:00', wie: [] }, { uid: 'a2', titel: 'Dokter', tijd: '09:00', wie: ['ouder1'] },
+      { uid: 'a3', titel: 'Sinterklaas', heleDag: true, tijd: '', wie: [] }]
+    : [];
+  assert.equal(Z.maakOverzicht(d, { vandaag: woensdag, agendaVoorDag: agenda }).dagen['2026-12-04'], undefined);
+  Z.zetAgenda(d, 'a1', true);
+  Z.zetAgenda(d, 'a3', true);
+  let ov = Z.maakOverzicht(d, { vandaag: woensdag, agendaVoorDag: agenda });
+  assert.deepEqual(ov.dagen['2026-12-04'].acts.map(a => a.titel), ['Sinterklaas', 'Kerstmarkt']);
+  assert.equal(ov.dagen['2026-12-04'].acts[0].heleDag, true);
+  Z.zetAgenda(d, 'a1', false);
+  d.lezer.alles = { agenda: true };
+  ov = Z.maakOverzicht(d, { vandaag: woensdag, agendaVoorDag: agenda });
+  assert.equal(ov.dagen['2026-12-04'].acts.length, 3);
+});
+
+test('afgevinkte todo\'s blijven twee weken zichtbaar, afval enkel met alle todo\'s', () => {
+  const d = gezin();
+  d.lezer = { aan: true, lid: 'moeke' };
+  L.bewaarTodo(d, { titel: 'Oud', deadline: '2026-11-01', wie: 'moeke', klaar: true });
+  L.bewaarTodo(d, { titel: 'Recent', deadline: '2026-11-30', wie: 'moeke', klaar: true });
+  const afval = [{ id: 'afval:pmd|2026-12-03', titel: 'PMD buitenzetten', deadline: '2026-12-02', wie: null, klaar: false, afval: {} }];
+  let ov = Z.maakOverzicht(d, { vandaag: woensdag, extraTodos: afval });
+  assert.deepEqual(ov.todos.map(t => t.titel), ['Recent', 'Turnzak meegeven', 'Taart bakken']);
+  d.lezer.alles = { todos: true };
+  ov = Z.maakOverzicht(d, { vandaag: woensdag, extraTodos: afval });
+  assert.ok(ov.todos.some(t => t.titel === 'PMD buitenzetten'));
+  assert.ok(!ov.todos.some(t => 'id' in t), 'geen interne ids naar de meekijker');
+});
+
+test('vinkje blijft bewaard: normaliseren, todo wijzigen, vaste activiteit één dag anders', () => {
+  const d = L.normaliseer(JSON.parse(JSON.stringify(gezin())));
+  const todo = d.todos.find(t => t.titel === 'Turnzak meegeven');
+  assert.equal(todo.lezer, true);
+  L.bewaarTodo(d, { id: todo.id, titel: 'Turnzak meegeven!' });
+  assert.equal(todo.lezer, true, 'zonder lezer-veld blijft het zoals het was');
+  L.bewaarTodo(d, { id: todo.id, titel: 'Turnzak meegeven!', lezer: false });
+  assert.equal(todo.lezer, undefined);
+  const zwem = L.dagPlan(d, woensdag).activiteiten.find(a => a.titel === 'Zwemles');
+  L.bewaarActiviteit(d, woensdag, Object.assign({}, zwem, { lezer: true }), 'week');
+  const kopie = L.bewaarActiviteit(d, L.plusDagen(woensdag, 7), Object.assign({}, zwem, { tijd: '15:00', lezer: true }), 'dag');
+  assert.equal(kopie.lezer, true);
+  assert.ok(Z.zichtbaar(Object.assign({}, d, { lezer: { aan: true } }), 'activiteit', kopie));
+  assert.ok(!Z.zichtbaar(Object.assign({}, d, { lezer: { aan: false } }), 'activiteit', kopie), 'uit = niets');
+});

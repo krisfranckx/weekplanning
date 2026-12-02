@@ -4,7 +4,7 @@
 
   const L = window.Logica;
   const OPSLAG_SLEUTEL = 'weekplanning.v1';
-  const APP_VERSIE = '26 (26 nov 2026)';
+  const APP_VERSIE = '28 (2 dec 2026)';
   const AGENDA_SLEUTEL = 'weekplanning.agenda';
   const AGENDA_INTERVAL = 15 * 60 * 1000; // agenda hoogstens om de 15 minuten opnieuw ophalen
 
@@ -19,7 +19,11 @@
     todoFilter: '', // lid-id of '' voor iedereen
     siri: null, // { bezig } | { gegevens } | { fout } voor de Siri-uitleg
     agenda: leesAgenda(), // afspraken uit de gekoppelde agenda (WeekCal), alleen lezen
-    agendaBezig: false
+    agendaBezig: false,
+    lezer: leesLezer(), // bij de meekijker: het overzicht dat de ouders klaarzetten
+    voorbeeld: false, // ouders: bekijken zoals de meekijker het ziet
+    lezers: null, // ouders: { lijst } | { fout } met de e-mailadressen van meekijkers
+    lezerStatus: {} // ouders: { verstuurd: ms } | { fout }
   };
 
   function vandaag() {
@@ -47,6 +51,7 @@
       console.warn(fout);
     }
     if (!zonderDelen && window.Sync) window.Sync.gewijzigd();
+    stuurLezerOverzicht();
   }
 
   /** Nieuwe planning van Supabase (partner of eerste koppeling). */
@@ -106,10 +111,10 @@
   function tekenDeelstatus(st) {
     const knop = $('#deelstatus');
     if (!knop) return;
-    knop.hidden = st.soort === 'uit';
+    knop.hidden = st.soort === 'uit' || lezerWelkom();
     knop.textContent = st.tekst;
     knop.dataset.soort = st.soort;
-    if (st.soort === 'ok') vernieuwAgenda(false);
+    if (st.soort === 'ok') { vernieuwAgenda(false); stuurLezerOverzicht(); }
     if (staat.scherm === 'gezin' && !inhoud.contains(document.activeElement)) teken();
   }
 
@@ -128,7 +133,7 @@
 
   async function vernieuwAgenda(dwing) {
     const S = window.Sync;
-    if (!S || !S.gebruiker() || staat.agendaBezig || !window.Agenda) return;
+    if (!S || !S.gebruiker() || S.rol() !== 'ouder' || staat.agendaBezig || !window.Agenda) return;
     const a = staat.agenda || {};
     // Opslag van vóór versie 15 (één agenda, zonder uid per afspraak): meteen opnieuw ophalen.
     if (!dwing && a.versie === 3 && a.geprobeerd && Date.now() - a.geprobeerd < AGENDA_INTERVAL) return;
@@ -153,6 +158,7 @@
     } finally {
       staat.agendaBezig = false;
     }
+    stuurLezerOverzicht();
     if (!blad.open && !inhoud.contains(document.activeElement)) teken();
   }
 
@@ -196,7 +202,8 @@
     let html = '<h2>' + ic('kalender') + 'Afspraak uit je agenda</h2>' +
       '<label class="veld">Wat?<input type="text" name="titel" required value="' + e(item.titel) + '" autocomplete="off"></label>' +
       '<label class="veld">Hoe laat?<input type="time" name="tijd" value="' + e(item.tijd) + '"></label>' +
-      '<p class="veld-label">Wie?</p>' + persoonChips('wie', item.wie, true, false);
+      '<p class="veld-label">Wie?</p>' + persoonChips('wie', item.wie, true, false) +
+      lezerVink('agenda', { uid: item.uid }, item.herhaalt ? ' (elke keer)' : '');
     if (item.herhaalt) {
       html += '<fieldset class="bereik"><legend>Geldt voor</legend>' +
         '<label><input type="radio" name="bereik" value="reeks"' + (dagApart ? '' : ' checked') + '> Elke keer</label>' +
@@ -226,6 +233,7 @@
       // Personen alleen bewaren als er iets veranderd is aan wat de app zelf herkende.
       const wie = f.getAll('wie');
       if (item.gekozen || wie.join(',') !== item.wie.join(',')) L.zetAgendaWie(staat.data, item.uid, sleutel, wie, bereik);
+      if (form.querySelector('input[name=lezer]:not(:disabled)')) window.Lezer.zetAgenda(staat.data, item.uid, f.get('lezer') === 'on');
       bewaar(bereik === 'dag' ? 'Opgeslagen voor ' + L.datumKort(datum) : item.herhaalt ? 'Opgeslagen voor elke keer' : 'Opgeslagen');
     });
   }
@@ -434,6 +442,11 @@
   }
 
   function teken() {
+    const welkom = lezerWelkom();
+    $('.tabs').hidden = welkom;
+    $('#tab-gezin').textContent = isLezer() ? 'Account' : 'Gezin';
+    if (welkom) { tekenLezerWelkom(); return; }
+    if (lezerModus()) { tekenLezer(); return; }
     tekenKop();
     if (staat.scherm === 'dag') tekenDag();
     else if (staat.scherm === 'week') tekenWeek();
@@ -479,10 +492,10 @@
         ? '<li class="uit-agenda"><button data-actie="agenda-item" data-id="' + e(a.id) + '">' +
           '<span class="tijd">' + (a.heleDag ? '<span class="hele-dag">hele dag</span>' : e(a.tijd)) + '</span>' +
           '<span class="act-tekst"><strong>' + e(a.titel) + '</strong>' + personen(a.wie) +
-          '<span class="agenda-label" title="Uit je agenda">' + ic('kalender', 'mini') + (a.plaats ? e(a.plaats) : '') + '</span></span></button></li>'
+          '<span class="agenda-label" title="Uit je agenda">' + ic('kalender', 'mini') + (a.plaats ? e(a.plaats) : '') + '</span>' + oogVoor('agenda', a) + '</span></button></li>'
         : '<li><button data-actie="bewerk-activiteit" data-id="' + e(a.id) + '">' +
           '<span class="tijd">' + e(a.tijd || '–') + '</span>' +
-          '<span class="act-tekst"><strong>' + e(a.titel) + '</strong>' + personen(a.wie) + '</span></button></li>'
+          '<span class="act-tekst"><strong>' + e(a.titel) + '</strong>' + personen(a.wie) + oogVoor('activiteit', a) + '</span></button></li>'
       ).join('') + '</ul>';
     }
     if (plan.overgeslagen.length) {
@@ -609,6 +622,8 @@
       meta.push('<span class="todo-datum' + (telaat ? ' telaat' : '') + '">' + ic('klok', 'mini') + e(deadlineTekst(t.deadline)) + '</span>');
     }
     if (telaat) meta.push('<span class="badge gevaar">te laat</span>');
+    const oog = oogVoor('todo', t);
+    if (oog) meta.push(oog);
     return '<li class="todo' + (t.klaar ? ' klaar' : '') + '">' +
       '<label class="todo-vink"><input type="checkbox" data-todo="' + e(t.id) + '"' + (t.klaar ? ' checked' : '') +
       ' aria-label="' + e(t.titel) + ' afvinken"><span class="vak">' + ic('vink') + '</span></label>' +
@@ -662,7 +677,7 @@
       '<label class="veld">Wat moet er gebeuren?<input type="text" name="titel" required value="' + e(t.titel) +
       '" placeholder="bv. Turnzak wassen, formulier invullen" autocomplete="off"></label>' +
       '<label class="veld">Deadline<input type="date" name="deadline" value="' + e(t.deadline || '') + '"></label>' +
-      '<p class="veld-label">Wie?</p>' + persoonChips('wie', t.wie, false, true);
+      '<p class="veld-label">Wie?</p>' + persoonChips('wie', t.wie, false, true) + lezerVink('todo', t);
     if (!nieuw) {
       html += '<label class="vinkje todo-klaar"><input type="checkbox" name="klaar"' + (t.klaar ? ' checked' : '') + '> Afgevinkt</label>';
     }
@@ -679,7 +694,8 @@
       if (!titel) return false;
       L.bewaarTodo(staat.data, {
         id: t.id, titel: titel, deadline: f.get('deadline') || null, wie: f.get('wie') || null,
-        klaar: nieuw ? false : f.get('klaar') === 'on'
+        klaar: nieuw ? false : f.get('klaar') === 'on',
+        lezer: form.querySelector('input[name=lezer]:not(:disabled)') ? f.get('lezer') === 'on' : t.lezer === true
       });
       bewaar(nieuw ? 'Todo toegevoegd' : 'Todo opgeslagen');
     });
@@ -815,7 +831,7 @@
     html += afvalKaartHtml();
 
     html += deelKaartHtml();
-    if (window.Sync && window.Sync.gebruiker()) html += meldingKaartHtml() + agendaKaartHtml() + siriKaartHtml();
+    if (window.Sync && window.Sync.gebruiker()) html += lezerKaartHtml() + meldingKaartHtml() + agendaKaartHtml() + siriKaartHtml();
 
     html += '<section class="kaart"><div class="kaart-kop"><span class="icoon">' + ic('opslag') + '</span><h2>Gegevens</h2></div>' +
       '<p class="uitleg">De planning staat altijd ook op dit toestel, zodat ze offline werkt. Een reservekopie maken of zonder Supabase overzetten: exporteer hier en importeer daar.</p>' +
@@ -1183,10 +1199,10 @@
     }
   }
 
-  async function kopieerKoppelLink() {
-    const link = window.Sync.koppelLink();
+  async function kopieerKoppelLink(lezer) {
+    const link = window.Sync.koppelLink(lezer);
     try {
-      if (navigator.share) { await navigator.share({ title: 'Weekplanning', text: 'Onze weekplanning', url: link }); return; }
+      if (navigator.share) { await navigator.share({ title: 'Weekplanning', text: lezer ? 'Kijk mee in onze weekplanning' : 'Onze weekplanning', url: link }); return; }
       await navigator.clipboard.writeText(link);
       meld('Link gekopieerd');
     } catch (fout) {
@@ -1231,6 +1247,419 @@
       }
     };
     lezer.readAsText(bestand);
+  }
+
+  // ---------- Meekijken (bv. Moeke): alleen lezen ----------
+  // De ouders kiezen bij Gezin > Meekijken wat de meekijker ziet. Hun app zet daaruit een
+  // overzicht in Supabase (tabel lezer_planning); het account van de meekijker leest alleen dat.
+
+  const LZ = window.Lezer;
+  const LEZER_SLEUTEL = 'weekplanning.lezer';
+  const LEZER_VERSTUURD = 'weekplanning.lezer.verstuurd';
+  const LEZER_ACTIES = ['naar-vandaag', 'open-dag', 'deel-uit', 'voorbeeld-uit', 'geen-lezer'];
+
+  function leesLezer() {
+    try { return JSON.parse(localStorage.getItem('weekplanning.lezer')) || {}; } catch (err) { return {}; }
+  }
+
+  const isLezer = () => !!(window.Sync && window.Sync.rol() === 'lezer');
+  const lezerModus = () => isLezer() || staat.voorbeeld;
+  /** Gekoppeld met de link voor de meekijker, maar nog niet ingelogd: eenvoudig welkomscherm. */
+  const lezerWelkom = () => !!(window.Sync && window.Sync.config() && !window.Sync.gebruiker() && !isLezer() && window.Sync.verwachtLezer());
+
+  function lezerInst() {
+    return LZ.normaliseer(staat.data.lezer);
+  }
+  function lezerNaam() {
+    return LZ.naam(staat.data);
+  }
+
+  /** Het overzicht zoals de meekijker het ziet, berekend op dit toestel (ouders). */
+  function maakLezerOverzicht() {
+    const van = L.maandagVan(vandaag());
+    const tot = L.plusDagen(van, LZ.WEKEN * 7 - 1);
+    return LZ.maakOverzicht(staat.data, {
+      vandaag: vandaag(),
+      agendaVoorDag: agendaVoorDag,
+      extraTodos: A.todos(afval(), L.datumSleutel(van), L.datumSleutel(tot), afvalUitAgenda())
+    });
+  }
+
+  /** Wat de meekijker nu ziet: bij de ouders het voorbeeld, bij de meekijker wat binnenkwam. */
+  function lezerOverzicht() {
+    return staat.voorbeeld ? maakLezerOverzicht() : staat.lezer.overzicht;
+  }
+
+  /** Klein hashje, om niet telkens hetzelfde overzicht te versturen. */
+  function hash(tekst) {
+    let h = 0;
+    for (let i = 0; i < tekst.length; i++) h = (h * 31 + tekst.charCodeAt(i)) | 0;
+    return String(h) + ':' + tekst.length;
+  }
+
+  let lezerTimer = null;
+  /** Ouders: het overzicht voor de meekijker bijwerken (kort na een wijziging). */
+  function stuurLezerOverzicht() {
+    const S = window.Sync;
+    if (!S || !staat.data.lezer || S.rol() !== 'ouder' || !S.gebruiker()) return;
+    clearTimeout(lezerTimer);
+    lezerTimer = setTimeout(async () => {
+      const ov = maakLezerOverzicht();
+      const h = hash(JSON.stringify(ov));
+      let vorige = null;
+      try { vorige = localStorage.getItem(LEZER_VERSTUURD); } catch (err) { /* geen opslag */ }
+      if (h === vorige && !staat.lezerStatus.fout) return;
+      const fout = await S.bewaarLezerOverzicht(Object.assign({ gemaakt: new Date().toISOString() }, ov));
+      if (fout === 'Offline') return;
+      staat.lezerStatus = fout ? { fout: fout } : { verstuurd: Date.now() };
+      if (!fout) { try { localStorage.setItem(LEZER_VERSTUURD, h); } catch (err) { /* geen opslag */ } }
+      if (staat.scherm === 'gezin' && !blad.open && !inhoud.contains(document.activeElement)) teken();
+    }, 1200);
+  }
+
+  /** Bij de meekijker: nieuw overzicht van de ouders. */
+  function nieuwLezerOverzicht(overzicht, bijgewerkt) {
+    staat.lezer = { overzicht: overzicht || null, bijgewerkt: bijgewerkt || null };
+    try { localStorage.setItem(LEZER_SLEUTEL, JSON.stringify(staat.lezer)); } catch (err) { /* geen opslag */ }
+    if (!blad.open) teken();
+  }
+
+  /** Ingelogd als ouder of meekijker, of uitgelogd. */
+  function nieuweRol(rol) {
+    if (rol === 'lezer') {
+      staat.scherm = 'dag';
+      staat.datum = vandaag();
+      staat.weekStart = L.maandagVan(vandaag());
+      staat.weekModus = 'deze';
+      staat.voorbeeld = false;
+    } else {
+      // Uitgelogd (of geen meekijker meer): niets van het overzicht op dit toestel laten staan.
+      staat.lezer = {};
+      try { localStorage.removeItem(LEZER_SLEUTEL); } catch (err) { /* geen opslag */ }
+      if (!rol) staat.scherm = 'gezin';
+    }
+    teken();
+  }
+
+  // ----- Bij de ouders: oogje en vinkje -----
+
+  /** Klein oogje bij iets wat de meekijker apart te zien krijgt (niet als de hele groep zichtbaar is). */
+  function oogVoor(soort, item) {
+    const inst = lezerInst();
+    if (!inst.aan || isLezer() || staat.voorbeeld) return '';
+    const groep = { activiteit: 'activiteiten', agenda: 'agenda', todo: 'todos' }[soort];
+    if (inst.alles[groep] || !LZ.zichtbaar(staat.data, soort, item)) return '';
+    return '<span class="oog" title="Zichtbaar voor ' + e(lezerNaam()) + '" aria-label="Zichtbaar voor ' + e(lezerNaam()) + '">' + ic('oog', 'mini') + '</span>';
+  }
+
+  /** Vinkje in een bewerkblad: ook zichtbaar voor de meekijker. */
+  function lezerVink(soort, item, extra) {
+    const inst = lezerInst();
+    if (!inst.aan) return '';
+    const groep = { activiteit: 'activiteiten', agenda: 'agenda', todo: 'todos' }[soort];
+    const naam = e(lezerNaam());
+    if (inst.alles[groep]) {
+      return '<p class="lezer-vink klein-grijs">' + ic('oog', 'mini') + naam + ' ziet ' + e(LZ.ONDERDELEN.find(o => o[0] === groep)[1].toLowerCase()) + '.</p>';
+    }
+    const aan = soort === 'agenda' ? !!(item && item.uid && inst.agenda[item.uid]) : !!(item && item.lezer);
+    return '<label class="vinkje lezer-vink"><input type="checkbox" name="lezer"' + (aan ? ' checked' : '') + (soort === 'agenda' && !(item && item.uid) ? ' disabled' : '') + '> ' +
+      ic('oog', 'mini') + 'Zichtbaar voor ' + naam + (extra || '') + '</label>';
+  }
+
+  // ----- Bij de ouders: kaart Meekijken (Gezin) -----
+
+  async function laadLezers() {
+    staat.lezers = { bezig: true, lijst: (staat.lezers && staat.lezers.lijst) || [] };
+    try {
+      const lijst = await window.Sync.rpc('lezers');
+      staat.lezers = { lijst: (lijst || []).map(x => (typeof x === 'string' ? x : x.lezers || x.email)).filter(Boolean) };
+    } catch (fout) {
+      staat.lezers = { fout: (fout && fout.message) || 'Er ging iets mis', lijst: [] };
+    }
+    if (staat.scherm === 'gezin' && !lezerModus() && !inhoud.contains(document.activeElement)) teken();
+  }
+
+  async function lezerToevoegen(form) {
+    const email = String(new FormData(form).get('email') || '').trim();
+    if (!email) return;
+    form.querySelectorAll('button, input').forEach(k => { k.disabled = true; });
+    try {
+      await window.Sync.rpc('voeg_lezer_toe', { email: email });
+      meld(email + ' mag meekijken');
+    } catch (fout) {
+      meld((fout && fout.message) || 'Er ging iets mis');
+    }
+    await laadLezers();
+    teken();
+  }
+
+  async function lezerWeg(email) {
+    try {
+      await window.Sync.rpc('verwijder_lezer', { email: email });
+      meld(email + ' kan niet meer meekijken');
+    } catch (fout) {
+      meld((fout && fout.message) || 'Er ging iets mis');
+    }
+    await laadLezers();
+  }
+
+  function lezerInstelling(doel) {
+    const inst = lezerInst();
+    const soort = doel.dataset.instelling;
+    if (soort === 'lezer-aan') inst.aan = doel.checked;
+    else if (soort === 'lezer-lid') inst.lid = doel.value || null;
+    else if (soort === 'lezer-metlid') inst.metLid = doel.checked;
+    else if (soort === 'lezer-alles') inst.alles[doel.dataset.onderdeel] = doel.checked;
+    staat.data.lezer = inst;
+    bewaar(soort === 'lezer-aan' ? (inst.aan ? 'Meekijken staat aan' : 'Meekijken staat uit: ' + lezerNaam() + ' ziet niets meer') : 'Opgeslagen');
+    teken();
+  }
+
+  function lezerKaartHtml() {
+    if (window.Sync.rol() !== 'ouder') return '';
+    const inst = lezerInst();
+    const naam = e(lezerNaam());
+    let html = '<section class="kaart lezer-kaart"><div class="kaart-kop"><span class="icoon">' + ic('oog') + '</span><h2>Meekijken</h2></div>' +
+      '<label class="vinkje"><input type="checkbox" data-instelling="lezer-aan"' + (inst.aan ? ' checked' : '') + '> ' +
+      'Iemand mag meekijken (bv. Moeke), zonder iets te kunnen wijzigen</label>';
+    if (!inst.aan) {
+      return html + '<p class="uitleg">De meekijker krijgt een eigen account en ziet alleen wat jullie kiezen: vandaag, de komende weken en todo\'s. ' +
+        'Standaard ziet ze niets. Zet je dit later uit, dan ziet ze meteen niets meer.</p></section>';
+    }
+    const kandidaten = staat.data.leden.filter(l => l.rol !== 'ouder');
+    html += '<label class="veld">Wie kijkt mee?<select data-instelling="lezer-lid">' +
+      '<option value="">Kies een persoon</option>' +
+      kandidaten.map(l => '<option value="' + e(l.id) + '"' + (inst.lid === l.id ? ' selected' : '') + '>' + e(l.naam) + '</option>').join('') +
+      '</select></label>' +
+      (inst.lid ? '' : '<p class="uitleg">Voeg de meekijker eerst toe bij <strong>Gezinsleden</strong> (rol <em>andere</em>). Dan kan je haar ook laten brengen, ophalen of koken.</p>');
+
+    html += '<p class="veld-label">Wat ziet ' + naam + '?</p>' +
+      '<label class="vinkje"><input type="checkbox" data-instelling="lezer-metlid"' + (inst.metLid ? ' checked' : '') + (inst.lid ? '' : ' disabled') + '> ' +
+      'Alles waar ' + naam + ' bij staat (brengen, ophalen, koken, activiteiten, todo\'s)</label>' +
+      LZ.ONDERDELEN.map(([k, label]) => '<label class="vinkje"><input type="checkbox" data-instelling="lezer-alles" data-onderdeel="' + k + '"' +
+        (inst.alles[k] ? ' checked' : '') + '> ' + e(label) + '</label>').join('') +
+      '<p class="uitleg">Losse activiteiten, afspraken en todo\'s maak je apart zichtbaar: open ze en vink <strong>Zichtbaar voor ' + naam + '</strong> aan. ' +
+      'Ze krijgen dan een ' + ic('oog', 'mini') + 'oogje. ' + naam + ' ziet deze week en de 8 weken erna.</p>';
+
+    const t = LZ.telling(maakLezerOverzicht());
+    const st = staat.lezerStatus;
+    html += '<p class="klein-grijs">Nu zichtbaar: ' + (t.dagen === 1 ? '1 dag' : t.dagen + ' dagen') + ' met iets, ' +
+      (t.todos === 1 ? '1 todo' : t.todos + ' todo\'s') + '.' +
+      (st.verstuurd ? ' Doorgestuurd ' + e(tijdstip(st.verstuurd)) + '.' : '') + '</p>' +
+      (st.fout ? '<p class="foutmelding">' + e(st.fout) + '</p>' : '') +
+      '<div class="knoppen"><button class="knop secundair" data-actie="voorbeeld-aan">' + ic('oog') + 'Bekijk zoals ' + naam + '</button></div>';
+
+    html += '<p class="veld-label">Account van ' + naam + '</p>';
+    if (!staat.lezers) laadLezers();
+    const lz = staat.lezers || { bezig: true, lijst: [] };
+    if (lz.fout) html += '<p class="foutmelding">' + e(lz.fout) + '</p>';
+    if (lz.lijst && lz.lijst.length) {
+      html += '<ul class="agenda-lijst">' + lz.lijst.map(m => '<li><span class="agenda-naam">' + ic('oog', 'mini') + e(m) + '</span>' +
+        '<button class="link gevaar" data-actie="lezer-weg" data-email="' + e(m) + '">Weghalen</button></li>').join('') + '</ul>';
+    } else if (!lz.bezig && !lz.fout) {
+      html += '<p class="uitleg">Nog niemand. Vul het e-mailadres van ' + naam + ' in.</p>';
+    }
+    html += '<form id="lezer-toevoegen" class="rij-toevoegen"><input type="email" name="email" required placeholder="e-mailadres van ' + naam + '" autocomplete="off" aria-label="E-mailadres">' +
+      '<button class="knop secundair" type="submit">Toegang geven</button></form>' +
+      '<div class="knoppen"><button class="knop secundair" data-actie="lezer-link">' + ic('link') + 'Link voor ' + naam + ' kopiëren</button></div>' +
+      '<p class="uitleg">' + naam + ' opent de link, kiest <strong>Account aanmaken</strong> met dat e-mailadres en een eigen wachtwoord. ' +
+      'Haar account kan alleen dit overzicht lezen: de rest van de planning blijft voor haar afgeschermd in Supabase.</p>';
+    return html + '</section>';
+  }
+
+  // ----- Bij de meekijker: dashboard (alleen lezen) -----
+
+  function lPersoon(ov, id, klein) {
+    const l = ov && ov.leden && ov.leden[id];
+    if (!l) return '';
+    return '<span class="persoon' + (klein ? ' klein' : '') + '" style="--kleur:' + e(l.kleur) + '"><i>' + initiaal(l.naam) + '</i>' + e(l.naam) + '</span>';
+  }
+
+  function lTodoRij(ov, t, metDatum) {
+    const telaat = !t.klaar && t.deadline && t.deadline < L.datumSleutel(vandaag());
+    const meta = [];
+    if (t.wie) meta.push(lPersoon(ov, t.wie, true));
+    if (t.deadline && (metDatum || telaat)) {
+      meta.push('<span class="todo-datum' + (telaat ? ' telaat' : '') + '">' + ic('klok', 'mini') + e(deadlineTekst(t.deadline)) + '</span>');
+    }
+    if (telaat) meta.push('<span class="badge gevaar">te laat</span>');
+    return '<li class="todo' + (t.klaar ? ' klaar' : '') + '">' +
+      '<span class="todo-vink alleen-lezen" aria-label="' + (t.klaar ? 'Gedaan' : 'Nog te doen') + '"><span class="vak">' + ic('vink') + '</span></span>' +
+      '<div class="todo-tekst"><span class="todo-titel">' + e(t.titel) + '</span>' +
+      (meta.length ? '<span class="todo-meta">' + meta.join('') + '</span>' : '') + '</div></li>';
+  }
+
+  function lezerBanner() {
+    if (!staat.voorbeeld) return '';
+    return '<div class="kaart voorbeeld-balk"><span>' + ic('oog') + 'Zo ziet <strong>' + e(lezerNaam()) + '</strong> het. Ze kan niets wijzigen.</span>' +
+      '<button class="knop secundair klein-knop" data-actie="voorbeeld-uit">Sluiten</button></div>';
+  }
+
+  function lezerLeeg(tekst) {
+    return '<div class="kaart leeg-kaart"><span class="icoon">' + ic('oog') + '</span><p>' + tekst + '</p></div>';
+  }
+
+  function tekenLezerKop(ov) {
+    const titel = $('#titel');
+    const sub = $('#subtitel');
+    const pijlen = [$('#vorige'), $('#volgende')];
+    const s = staat.scherm;
+    pijlen.forEach(p => { p.hidden = !(s === 'dag' || s === 'week'); });
+    if (s === 'dag') {
+      const dag = ov && ov.dagen && ov.dagen[L.datumSleutel(staat.datum)];
+      titel.textContent = relatieveDag(staat.datum);
+      sub.textContent = L.datumLang(staat.datum) + (dag && dag.vakantie ? ' · ' + dag.vakantie : '');
+    } else if (s === 'week') {
+      const eind = L.plusDagen(staat.weekStart, 6);
+      titel.textContent = 'Week ' + L.weekNummer(staat.weekStart);
+      sub.textContent = staat.weekStart.getDate() + ' ' + L.MAANDEN[staat.weekStart.getMonth()].slice(0, 3) +
+        ' – ' + eind.getDate() + ' ' + L.MAANDEN[eind.getMonth()].slice(0, 3);
+    } else if (s === 'todo') {
+      const open = ((ov && ov.todos) || []).filter(t => !t.klaar).length;
+      titel.textContent = "Todo's";
+      sub.textContent = open === 0 ? 'Niets open' : open === 1 ? '1 nog te doen' : open + ' nog te doen';
+    } else {
+      titel.textContent = 'Account';
+      sub.textContent = ov && ov.naam ? 'Dag ' + ov.naam : 'Meekijken';
+    }
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('actief', b.dataset.scherm === s));
+  }
+
+  function tekenLezer() {
+    const ov = lezerOverzicht();
+    staat.weekModus = 'deze';
+    if (staat.voorbeeld && staat.scherm === 'gezin') staat.scherm = 'dag';
+    tekenLezerKop(ov);
+    let html = lezerBanner();
+    if (staat.scherm === 'gezin') html += lezerAccountHtml(ov);
+    else if (!ov || ov.uit) {
+      html += lezerLeeg(ov && ov.uit ? 'Er wordt nu niets met je gedeeld.' : 'Nog niets ontvangen. Zodra het gezin de app opent, verschijnt hier wat ze met je delen.');
+    } else if (staat.scherm === 'week') html += lezerWeekHtml(ov);
+    else if (staat.scherm === 'todo') html += lezerTodosHtml(ov);
+    else html += lezerDagHtml(ov);
+    if (!staat.voorbeeld && staat.lezer.bijgewerkt && staat.scherm !== 'gezin') {
+      html += '<p class="uitleg midden-tekst">Bijgewerkt ' + e(tijdstip(new Date(staat.lezer.bijgewerkt).getTime())) + '</p>';
+    }
+    inhoud.innerHTML = html;
+  }
+
+  function lezerDagHtml(ov) {
+    const s = L.datumSleutel(staat.datum);
+    const v = L.datumSleutel(vandaag());
+    const dag = ov.dagen[s] || {};
+    let html = '';
+    if (s !== v) html += '<button class="naar-vandaag" data-actie="naar-vandaag">' + ic('terugdraaien') + 'Terug naar vandaag</button>';
+    if (s < ov.van || s > ov.tot) return html + lezerLeeg('Deze dag wordt (nog) niet gedeeld.');
+    const todos = LZ.todosVoorDag(ov, s, v);
+    const telaat = todos.filter(t => t.telaat);
+    const opTijd = todos.filter(t => !t.telaat);
+    if (telaat.length) html += '<section class="kaart lijst dag-todos todo-telaat"><ul class="todos">' + telaat.map(t => lTodoRij(ov, t, false)).join('') + '</ul></section>';
+    if (dag.werk) {
+      const ids = Object.keys(dag.werk);
+      html += '<div class="werkbalk" style="--aantal:' + ids.length + '">' + ids.map(id => {
+        const l = ov.leden[id] || { naam: '?', kleur: '' };
+        const w = dag.werk[id];
+        return '<div class="kaart werk getint werk-' + e(w) + '" style="--kleur:' + e(l.kleur) + '">' +
+          '<span class="werk-plek">' + ic(WERK_ICOON[w]) + e(l.naam) + ': ' + e(WERK_TEKST[w].toLowerCase()) + '</span></div>';
+      }).join('') + '</div>';
+    }
+    if (dag.brengen || dag.halen) {
+      const rij = (deel, icoon, label) => {
+        if (!deel) return '';
+        const l = ov.leden[deel.wie];
+        return '<div class="school-rij' + (l ? ' getint' : ' leeg') + '"' + (l ? ' style="--kleur:' + e(l.kleur) + '"' : '') + '>' +
+          '<span class="school-ic">' + icoon + '</span><span class="school-label">' + label + '</span>' +
+          '<span class="school-tijd">' + e(deel.tijd || '') + '</span>' +
+          '<span class="school-wie">' + (l ? e(l.naam) : 'Nog niemand') + '</span></div>';
+      };
+      html += '<section class="kaart school-kaart lezer-school">' + rij(dag.brengen, ic('rugzak'), 'Brengen') + rij(dag.halen, ic('school'), 'Ophalen') + '</section>';
+    }
+    if (dag.acts) {
+      html += '<section class="kaart lijst acts-kaart zonder-plus"><ul class="activiteiten">' + dag.acts.map(a =>
+        '<li><div class="act-rij"><span class="tijd">' + (a.heleDag ? '<span class="hele-dag">hele dag</span>' : e(a.tijd || '–')) + '</span>' +
+        '<span class="act-tekst"><strong>' + e(a.titel) + '</strong>' + a.wie.map(id => lPersoon(ov, id, true)).join('') + '</span></div></li>').join('') +
+        '</ul></section>';
+    }
+    if (opTijd.length) html += '<section class="kaart lijst dag-todos"><ul class="todos">' + opTijd.map(t => lTodoRij(ov, t, false)).join('') + '</ul></section>';
+    if (dag.eten) {
+      const kok = ov.leden[dag.eten.kok];
+      html += '<div class="kaart eten' + (kok ? ' getint' : '') + '"' + (kok ? ' style="--kleur:' + e(kok.kleur) + '"' : '') + '>' +
+        '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + e(kok.naam) + '</span>' : '') + '</div>' +
+        '<p class="groot">' + (dag.eten.wat ? e(dag.eten.wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p></div>';
+    }
+    const iets = Object.keys(dag).some(k => k !== 'vakantie') || todos.length;
+    if (!iets) html += lezerLeeg(dag.vakantie ? dag.vakantie + '. Verder niets gedeeld voor deze dag.' : 'Niets gedeeld voor deze dag.');
+    return html;
+  }
+
+  function lezerWeekHtml(ov) {
+    let html = '<ul class="weeklijst">';
+    const v = L.datumSleutel(vandaag());
+    for (let i = 0; i < 7; i++) {
+      const datum = L.plusDagen(staat.weekStart, i);
+      const s = L.datumSleutel(datum);
+      const dag = ov.dagen[s] || {};
+      const todos = LZ.todosVoorDag(ov, s, null);
+      html += '<li><button class="weekdag' + (s === v ? ' vandaag' : '') + '" data-actie="open-dag" data-datum="' + s + '">' +
+        '<span class="wd-datum"><strong>' + L.DAGEN_KORT[i] + '</strong>' + datum.getDate() + '</span><span class="wd-info">';
+      let regels = '';
+      if (dag.vakantie) regels += '<span class="wd-regel klein-grijs">' + ic('zon', 'mini') + e(dag.vakantie) + '</span>';
+      if (dag.brengen || dag.halen) {
+        regels += '<span class="wd-regel">' + (dag.brengen ? ic('rugzak', 'mini') + (lPersoon(ov, dag.brengen.wie) || '<span class="persoon leeg">?</span>') : '') +
+          (dag.halen ? ic('school', 'mini') + (lPersoon(ov, dag.halen.wie) || '<span class="persoon leeg">?</span>') : '') + '</span>';
+      }
+      if (dag.acts) regels += '<span class="wd-regel klein-grijs">' + ic('activiteit', 'mini') + dag.acts.map(a => e((a.tijd ? a.tijd + ' ' : '') + a.titel)).join(', ') + '</span>';
+      if (todos.length) regels += '<span class="wd-regel klein-grijs">' + ic('vinkje', 'mini') + todos.map(t => e(t.titel)).join(', ') + '</span>';
+      if (dag.eten && dag.eten.wat) regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + e(dag.eten.wat) + '</span>';
+      html += (regels || '<span class="wd-regel klein-grijs">' + (s < ov.van || s > ov.tot ? 'Niet gedeeld' : '–') + '</span>') + '</span></button></li>';
+    }
+    return html + '</ul>';
+  }
+
+  function lezerTodosHtml(ov) {
+    const g = LZ.todoGroepen(ov, vandaag());
+    const groep = (titel, lijst, klasse) => lijst.length
+      ? '<section class="kaart lijst' + (klasse ? ' ' + klasse : '') + '"><div class="kaart-kop"><h2>' + titel +
+        ' <span class="aantal">' + lijst.length + '</span></h2></div><ul class="todos">' + lijst.map(t => lTodoRij(ov, t, true)).join('') + '</ul></section>'
+      : '';
+    let html = groep('Te laat', g.telaat, 'todo-telaat') + groep('Vandaag', g.vandaag) + groep('Nog deze week', g.week) +
+      groep('Later', g.later) + groep('Zonder deadline', g.geenDatum);
+    if (!html) html = lezerLeeg(g.klaar.length ? 'Alles is gedaan.' : 'Er zijn geen todo\'s met je gedeeld.');
+    if (g.klaar.length) {
+      html += '<details class="kaart lijst afgevinkt" open><summary>Gedaan <span class="aantal">' + g.klaar.length + '</span></summary>' +
+        '<ul class="todos">' + g.klaar.map(t => lTodoRij(ov, t, true)).join('') + '</ul></details>';
+    }
+    return html;
+  }
+
+  function lezerAccountHtml(ov) {
+    const S = window.Sync;
+    const st = S.status();
+    return '<section class="kaart"><div class="kaart-kop"><span class="icoon">' + ic('oog') + '</span><h2>Meekijken</h2></div>' +
+      '<p class="uitleg">Je ziet wat het gezin met je deelt: vandaag, de komende weken en todo\'s. Wijzigen kan je niet; ' +
+      'zie je iets wat niet klopt, laat het dan aan hen weten.</p>' +
+      (S.gebruiker() ? '<p>Ingelogd als <strong>' + e(S.gebruiker().email) + '</strong></p>' : '') +
+      '<p class="deel-status" data-soort="' + e(st.soort) + '">' + e(st.tekst) + '</p>' +
+      '<button class="link" data-actie="deel-uit">Uitloggen</button></section>' +
+      '<p class="uitleg midden-tekst">Versie ' + APP_VERSIE + '</p>';
+  }
+
+  function tekenLezerWelkom() {
+    const S = window.Sync;
+    const st = S.status();
+    $('#titel').textContent = 'Welkom';
+    $('#subtitel').textContent = 'Weekplanning';
+    [$('#vorige'), $('#volgende'), $('#deelstatus')].forEach(p => { p.hidden = true; });
+    inhoud.innerHTML = '<section class="kaart deelkaart"><div class="kaart-kop"><span class="icoon">' + ic('oog') + '</span><h2>Meekijken in de weekplanning</h2></div>' +
+      '<p class="uitleg">Het gezin deelt een deel van hun planning met je: wie brengt en ophaalt, activiteiten en todo\'s. ' +
+      'Log in met je e-mailadres. Eerste keer? Kies <strong>Account aanmaken</strong> en kies zelf een wachtwoord.</p>' +
+      (st.soort === 'fout' || st.soort === 'offline' ? '<p class="foutmelding">' + e(st.tekst) + '</p>' : '') +
+      '<form id="deel-login" class="deel-form">' +
+      '<label class="veld">E-mailadres<input type="email" name="email" required autocomplete="username"></label>' +
+      '<label class="veld">Wachtwoord<input type="password" name="wachtwoord" required minlength="6" autocomplete="current-password"></label>' +
+      '<div class="knoppen"><button class="knop" type="submit" value="in">Inloggen</button>' +
+      '<button class="knop secundair" type="submit" value="nieuw">Account aanmaken</button></div></form></section>' +
+      '<button class="link midden" data-actie="geen-lezer">Ik ben geen meekijker</button>';
   }
 
   // ---------- Bewerkblad (onderaan het scherm) ----------
@@ -1383,7 +1812,7 @@
     let html = '<h2>' + ic('activiteit') + (nieuw ? 'Nieuwe activiteit' : 'Activiteit') + '</h2>' +
       '<label class="veld">Wat?<input type="text" name="titel" required value="' + e(act.titel) + '" placeholder="bv. Zwemles, verjaardagsfeest" autocomplete="off"></label>' +
       '<label class="veld">Hoe laat?<input type="time" name="tijd" value="' + e(act.tijd) + '"></label>' +
-      '<p class="veld-label">Wie?</p>' + persoonChips('wie', act.wie, true, false);
+      '<p class="veld-label">Wie?</p>' + persoonChips('wie', act.wie, true, false) + lezerVink('activiteit', act);
     if (vastOnly) {
       html += '<p class="uitleg">Deze activiteit komt elke ' + weekdagNaam(datum) + ' terug.</p>';
     } else {
@@ -1424,7 +1853,8 @@
       if (!titel) return false;
       const bereik = vastOnly ? 'week' : f.get('bereik');
       const tot = bereik === 'week' ? (f.get('tot') || '') : '';
-      L.bewaarActiviteit(staat.data, datum, { id: act.id, titel: titel, tijd: f.get('tijd'), wie: f.getAll('wie'), tot: tot }, bereik);
+      const lezer = form.querySelector('input[name=lezer]:not(:disabled)') ? f.get('lezer') === 'on' : act.lezer === true;
+      L.bewaarActiviteit(staat.data, datum, { id: act.id, titel: titel, tijd: f.get('tijd'), wie: f.getAll('wie'), tot: tot, lezer: lezer }, bereik);
       bewaar(bereik === 'week'
         ? 'Opgeslagen voor elke ' + weekdagNaam(datum) + (tot ? ' tot en met ' + L.datumKort(L.vanSleutel(tot)) : '')
         : 'Opgeslagen voor ' + L.datumKort(datum));
@@ -1479,6 +1909,7 @@
     const knop = ev.target.closest('[data-scherm]');
     if (!knop) return;
     staat.scherm = knop.dataset.scherm;
+    if (staat.scherm === 'gezin' && staat.voorbeeld) staat.voorbeeld = false;
     if (staat.scherm === 'dag' && knop.classList.contains('actief')) staat.datum = vandaag();
     teken();
     window.scrollTo(0, 0);
@@ -1502,8 +1933,33 @@
     if (!knop) return;
     const actie = knop.dataset.actie;
     const d = staat.data;
+    // Meekijker (en het voorbeeld voor de ouders): alleen bekijken, niets wijzigen.
+    if ((lezerModus() || lezerWelkom()) && !LEZER_ACTIES.includes(actie)) return;
 
     switch (actie) {
+      case 'voorbeeld-aan':
+        staat.voorbeeld = true;
+        staat.scherm = 'dag';
+        staat.datum = vandaag();
+        staat.weekModus = 'deze';
+        teken();
+        window.scrollTo(0, 0);
+        break;
+      case 'voorbeeld-uit':
+        staat.voorbeeld = false;
+        staat.scherm = 'gezin';
+        teken();
+        break;
+      case 'lezer-link':
+        kopieerKoppelLink(true);
+        break;
+      case 'lezer-weg':
+        if (confirm(knop.dataset.email + ' kan daarna niet meer meekijken. Doorgaan?')) lezerWeg(knop.dataset.email);
+        break;
+      case 'geen-lezer':
+        window.Sync.vergeetLezer();
+        teken();
+        break;
       case 'naar-vandaag':
         staat.datum = vandaag();
         teken();
@@ -1675,6 +2131,10 @@
 
   inhoud.addEventListener('submit', ev => {
     ev.preventDefault();
+    if (ev.target.id === 'lezer-toevoegen') {
+      lezerToevoegen(ev.target);
+      return;
+    }
     if (ev.target.id === 'agenda-link') {
       koppelAgenda(ev.target);
       return;
@@ -1708,6 +2168,10 @@
       bewaar(doel.checked ? 'Schoolvakanties staan aan' : 'Schoolvakanties staan uit');
       return;
     }
+    if (doel.dataset && /^lezer/.test(doel.dataset.instelling || '')) {
+      lezerInstelling(doel);
+      return;
+    }
     if (doel.dataset && doel.dataset.instelling === 'afval-agenda') {
       A.zetAgenda(afval(), doel.dataset.nr, doel.checked);
       bewaar(doel.checked ? 'Afvalkalender: de ophalingen worden todo\'s' : 'Weer een gewone agenda');
@@ -1729,7 +2193,7 @@
     vegenStart = { x: t.clientX, y: t.clientY };
   }, { passive: true });
   inhoud.addEventListener('touchend', ev => {
-    if (!vegenStart || staat.scherm === 'gezin' || staat.scherm === 'todo' || (staat.scherm === 'week' && staat.weekModus === 'standaard')) return;
+    if (!vegenStart || staat.scherm === 'gezin' || staat.scherm === 'todo' || (staat.scherm === 'week' && staat.weekModus === 'standaard') || lezerWelkom()) return;
     const t = ev.changedTouches[0];
     const dx = t.clientX - vegenStart.x;
     const dy = t.clientY - vegenStart.y;
@@ -1746,6 +2210,7 @@
     if (nu !== laatstGetekendeVandaag) {
       if (L.datumSleutel(staat.datum) === laatstGetekendeVandaag) staat.datum = vandaag();
       laatstGetekendeVandaag = nu;
+      stuurLezerOverzicht();
       teken();
     }
   });
@@ -1769,11 +2234,13 @@
     window.Sync.start({
       haalData: () => staat.data,
       opNieuweData: nieuweGedeeldeData,
-      opStatus: tekenDeelstatus
+      opStatus: tekenDeelstatus,
+      opRol: nieuweRol,
+      opLezerData: nieuwLezerOverzicht
     });
     if (gekoppeld) {
       staat.scherm = 'gezin';
-      meld('Supabase-gegevens ingevuld. Log nu in met je eigen e-mailadres.');
+      meld(window.Sync.verwachtLezer() ? 'Log in met je eigen e-mailadres' : 'Supabase-gegevens ingevuld. Log nu in met je eigen e-mailadres.');
     }
   }
 

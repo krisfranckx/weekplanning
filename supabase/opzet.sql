@@ -3,11 +3,20 @@
 -- Je mag dit script gerust opnieuw uitvoeren.
 
 -- 1. Wie mag de planning zien en wijzigen
+-- rol 'ouder' = alles zien en wijzigen. rol 'lezer' = meekijker (bv. Moeke): ziet alleen het
+-- overzicht dat de ouders voor haar klaarzetten (deel 10), nooit de volledige planning.
 create table if not exists public.toegelaten (
   email text primary key
 );
+alter table public.toegelaten add column if not exists rol text not null default 'ouder';
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'toegelaten_rol_check') then
+    alter table public.toegelaten add constraint toegelaten_rol_check check (rol in ('ouder', 'lezer'));
+  end if;
+end $$;
 alter table public.toegelaten enable row level security;
--- Geen policies: deze lijst is alleen via de SQL Editor aan te passen, niet vanuit de app.
+-- Geen policies: deze lijst is alleen via de SQL Editor of de functies in deel 10 aan te passen.
 
 -- 2. De planning zelf (één rij voor het hele gezin)
 create table if not exists public.planning (
@@ -19,7 +28,7 @@ create table if not exists public.planning (
 );
 alter table public.planning enable row level security;
 
--- 3. Hulpfunctie: staat de ingelogde gebruiker in de lijst?
+-- 3. Hulpfunctie: staat de ingelogde gebruiker als ouder in de lijst?
 create or replace function public.is_toegelaten()
 returns boolean
 language sql
@@ -30,6 +39,7 @@ as $$
   select exists (
     select 1 from public.toegelaten
     where lower(trim(email)) = lower(trim(coalesce(auth.jwt() ->> 'email', '')))
+      and rol = 'ouder'
   );
 $$;
 
@@ -65,7 +75,8 @@ begin
   end if;
 end $$;
 
--- 6. PAS DIT AAN: de e-mailadressen van wie mag meedoen (kleine letters)
+-- 6. PAS DIT AAN: de e-mailadressen van de ouders (kleine letters)
+-- Moeke of een andere meekijker voeg je toe in de app (Gezin > Meekijken), niet hier.
 insert into public.toegelaten (email) values
   ('jouw.adres@voorbeeld.be'),
   ('adres.partner@voorbeeld.be')
@@ -176,7 +187,7 @@ declare
 begin
   select s.email into van from public.siri_sleutels s
   where s.sleutel = todo_via_siri.sleutel
-    and exists (select 1 from public.toegelaten t where lower(trim(t.email)) = s.email);
+    and exists (select 1 from public.toegelaten t where lower(trim(t.email)) = s.email and t.rol = 'ouder');
   if van is null then
     return 'Dat lukte niet: de Siri-sleutel klopt niet. Maak in de app een nieuwe aan.';
   end if;
@@ -501,3 +512,133 @@ grant execute on function public.wis_push(text) to authenticated;
 revoke all on function public.push_tik() from public, anon, authenticated;
 
 select cron.schedule('weekplanning-meldingen', '*/5 * * * *', 'select public.push_tik()');
+
+-- 10. Meekijken (bv. Moeke): alleen lezen, alleen wat de ouders kiezen
+-- De app van de ouders zet in lezer_planning een overzicht met enkel de gekozen onderdelen.
+-- Een meekijker kan alleen die tabel lezen: de volledige planning, agenda-links, Siri-sleutels
+-- en meldingen blijven onbereikbaar, want is_toegelaten() geldt alleen voor ouders.
+create table if not exists public.lezer_planning (
+  id integer primary key default 1 check (id = 1),
+  data jsonb not null,
+  bijgewerkt timestamptz not null default now()
+);
+alter table public.lezer_planning enable row level security;
+
+create or replace function public.is_lezer()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.toegelaten
+    where lower(trim(email)) = lower(trim(coalesce(auth.jwt() ->> 'email', '')))
+      and rol = 'lezer'
+  );
+$$;
+
+-- Rol van wie ingelogd is: 'ouder', 'lezer' of null (geen toegang).
+create or replace function public.mijn_rol()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select rol from public.toegelaten
+  where lower(trim(email)) = lower(trim(coalesce(auth.jwt() ->> 'email', '')))
+  order by rol = 'ouder' desc
+  limit 1;
+$$;
+
+drop policy if exists "gezin en meekijkers lezen" on public.lezer_planning;
+drop policy if exists "ouders maken aan" on public.lezer_planning;
+drop policy if exists "ouders wijzigen" on public.lezer_planning;
+create policy "gezin en meekijkers lezen" on public.lezer_planning
+  for select to authenticated using (public.is_toegelaten() or public.is_lezer());
+create policy "ouders maken aan" on public.lezer_planning
+  for insert to authenticated with check (public.is_toegelaten());
+create policy "ouders wijzigen" on public.lezer_planning
+  for update to authenticated using (public.is_toegelaten()) with check (public.is_toegelaten());
+
+revoke all on public.lezer_planning from anon;
+grant select, insert, update on public.lezer_planning to authenticated;
+
+-- Meekijkers beheren vanuit de app (alleen ouders).
+create or replace function public.lezers()
+returns setof text
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_toegelaten() then
+    raise exception 'Geen toegang' using errcode = '42501';
+  end if;
+  return query select t.email from public.toegelaten t where t.rol = 'lezer' order by t.email;
+end;
+$$;
+
+create or replace function public.voeg_lezer_toe(email text)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  schoon text := lower(trim(coalesce(email, '')));
+begin
+  if not public.is_toegelaten() then
+    raise exception 'Geen toegang' using errcode = '42501';
+  end if;
+  if schoon !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'Dat lijkt geen e-mailadres' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.toegelaten t where lower(trim(t.email)) = schoon and t.rol = 'ouder') then
+    raise exception 'Dit adres is al van een ouder' using errcode = '22023';
+  end if;
+  insert into public.toegelaten (email, rol) values (schoon, 'lezer')
+  on conflict on constraint toegelaten_pkey do nothing;
+end;
+$$;
+
+-- Haalt alleen meekijkers weg, nooit een ouder.
+create or replace function public.verwijder_lezer(email text)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_toegelaten() then
+    raise exception 'Geen toegang' using errcode = '42501';
+  end if;
+  delete from public.toegelaten t
+  where lower(trim(t.email)) = lower(trim(coalesce(verwijder_lezer.email, ''))) and t.rol = 'lezer';
+end;
+$$;
+
+revoke all on function public.is_lezer() from public, anon;
+grant execute on function public.is_lezer() to authenticated;
+revoke all on function public.mijn_rol() from public, anon;
+grant execute on function public.mijn_rol() to authenticated;
+revoke all on function public.lezers() from public, anon;
+grant execute on function public.lezers() to authenticated;
+revoke all on function public.voeg_lezer_toe(text) from public, anon;
+grant execute on function public.voeg_lezer_toe(text) to authenticated;
+revoke all on function public.verwijder_lezer(text) from public, anon;
+grant execute on function public.verwijder_lezer(text) to authenticated;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'lezer_planning'
+  ) then
+    alter publication supabase_realtime add table public.lezer_planning;
+  end if;
+end $$;
