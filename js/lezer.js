@@ -52,11 +52,21 @@
     return Array.isArray(wie) ? wie.includes(inst.lid) : wie === inst.lid;
   }
 
+  /** Staat de naam van de meekijker in de titel (bv. "Louis logeert bij Moeke")? */
+  function naamInTitel(data, inst, titel) {
+    if (!inst.metLid || !inst.lid || !titel) return false;
+    const lid = L.lid(data, inst.lid);
+    const naam = lid && String(lid.naam || '').trim();
+    if (!naam || naam.length < 2) return false;
+    const veilig = naam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(^|[^\\p{L}])' + veilig + '($|[^\\p{L}])', 'iu').test(titel);
+  }
+
   /** Mag de meekijker deze activiteit, afspraak of todo zien? */
   function zichtbaar(data, soort, item) {
     const inst = normaliseer(data && data.lezer);
     if (!inst.aan || !item) return false;
-    if (voorLid(inst, item.wie)) return true;
+    if (voorLid(inst, item.wie) || naamInTitel(data, inst, item.titel)) return true;
     if (soort === 'activiteit') return inst.alles.activiteiten || item.lezer === true;
     if (soort === 'agenda') return inst.alles.agenda || !!(item.uid && inst.agenda[item.uid]);
     if (soort === 'todo') return inst.alles.todos || (!item.afval && item.lezer === true);
@@ -133,7 +143,7 @@
       .map(t => ({ titel: t.titel, deadline: t.deadline || null, wie: t.wie || null, klaar: !!t.klaar }));
     todos.forEach(t => noteer(t.wie));
 
-    return { v: 1, naam: naam(data), van: L.datumSleutel(van), tot: L.datumSleutel(tot), leden: leden, dagen: dagen, todos: todos };
+    return { v: 1, naam: naam(data), lid: inst.lid, van: L.datumSleutel(van), tot: L.datumSleutel(tot), leden: leden, dagen: dagen, todos: todos };
   }
 
   /** Telt hoeveel er zichtbaar is (voor de uitleg bij de ouders). */

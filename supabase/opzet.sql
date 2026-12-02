@@ -642,3 +642,77 @@ begin
     alter publication supabase_realtime add table public.lezer_planning;
   end if;
 end $$;
+
+-- 11. Ingrediënten die de meekijker doorgeeft (bv. Moeke kookt op maandag)
+-- De meekijker mag alleen deze lijst invullen, en alleen voor een dag waarop zij volgens het
+-- overzicht van de ouders kookt. Ze kan verder nergens iets wijzigen. Ouders mogen ze ook aanpassen.
+create table if not exists public.ingredienten (
+  datum date primary key,
+  gerecht text not null default '',
+  lijst jsonb not null default '[]'::jsonb,
+  bijgewerkt timestamptz not null default now(),
+  door text
+);
+alter table public.ingredienten enable row level security;
+drop policy if exists "gezin en meekijkers lezen" on public.ingredienten;
+create policy "gezin en meekijkers lezen" on public.ingredienten
+  for select to authenticated using (public.is_toegelaten() or public.is_lezer());
+revoke all on public.ingredienten from anon, authenticated;
+grant select on public.ingredienten to authenticated;
+
+-- Lijst bewaren (één ingrediënt per element). Een lege lijst zonder gerecht wist de dag.
+create or replace function public.bewaar_ingredienten(datum date, gerecht text, lijst jsonb)
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = public
+as $$
+declare
+  schoon jsonb;
+  wat text := left(regexp_replace(trim(coalesce(gerecht, '')), '\s+', ' ', 'g'), 80);
+begin
+  if not public.is_toegelaten() then
+    if not public.is_lezer() then
+      raise exception 'Geen toegang' using errcode = '42501';
+    end if;
+    if not exists (
+      select 1 from public.lezer_planning p
+      where p.id = 1 and coalesce(p.data ->> 'lid', '') <> ''
+        and p.data -> 'dagen' -> (bewaar_ingredienten.datum::text) -> 'eten' ->> 'kok' = p.data ->> 'lid'
+    ) then
+      raise exception 'Je kan alleen ingrediënten doorgeven voor een dag waarop jij kookt' using errcode = '42501';
+    end if;
+  end if;
+  if jsonb_typeof(coalesce(lijst, '[]'::jsonb)) <> 'array' then
+    raise exception 'Ongeldige lijst' using errcode = '22023';
+  end if;
+  select coalesce(jsonb_agg(x), '[]'::jsonb) into schoon from (
+    select left(regexp_replace(trim(e), '\s+', ' ', 'g'), 80) as x
+    from jsonb_array_elements_text(coalesce(lijst, '[]'::jsonb)) with ordinality as t(e, nr)
+    where trim(e) <> '' order by nr limit 40
+  ) s;
+  delete from public.ingredienten where ingredienten.datum < current_date - 30;
+  if jsonb_array_length(schoon) = 0 and wat = '' then
+    delete from public.ingredienten i where i.datum = bewaar_ingredienten.datum;
+    return;
+  end if;
+  insert into public.ingredienten as i (datum, gerecht, lijst, bijgewerkt, door)
+  values (bewaar_ingredienten.datum, wat, schoon, now(), lower(trim(coalesce(auth.jwt() ->> 'email', ''))))
+  on conflict on constraint ingredienten_pkey do update
+    set gerecht = excluded.gerecht, lijst = excluded.lijst, bijgewerkt = now(), door = excluded.door;
+end;
+$$;
+
+revoke all on function public.bewaar_ingredienten(date, text, jsonb) from public, anon;
+grant execute on function public.bewaar_ingredienten(date, text, jsonb) to authenticated;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'ingredienten'
+  ) then
+    alter publication supabase_realtime add table public.ingredienten;
+  end if;
+end $$;

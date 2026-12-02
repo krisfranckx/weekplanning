@@ -192,6 +192,9 @@
         if (!rij || !rij.data || rol() !== 'lezer') return;
         if (opties.opLezerData) opties.opLezerData(rij.data, rij.bijgewerkt);
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ingredienten' }, () => {
+        if (opties.opIngredienten) opties.opIngredienten();
+      })
       .subscribe();
   }
 
@@ -241,6 +244,9 @@
         opties.opNieuweData(rij.data, 'partner', { door: rij.bijgewerkt_door });
         zetSyncStaat({ laatsteSync: rij.bijgewerkt });
         zetStatus('ok', 'Gedeeld');
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ingredienten' }, () => {
+        if (opties.opIngredienten) opties.opIngredienten();
       })
       .subscribe();
   }
@@ -349,6 +355,19 @@
       if (!error) return null;
       if (/lezer_planning|relation|schema cache/i.test(error.message || '')) return 'Voer eerst het bijgewerkte supabase/opzet.sql opnieuw uit in Supabase';
       return error.message || 'Er ging iets mis';
+    },
+
+    /**
+     * Ingrediënten die de meekijker doorgaf, vanaf `vanaf` (JJJJ-MM-DD).
+     * Geeft { 'JJJJ-MM-DD': { gerecht, lijst, door } } of null (niet ingelogd, of opzet.sql nog niet bijgewerkt).
+     */
+    async ingredienten(vanaf) {
+      if (!client || !gebruiker) return null;
+      const { data, error } = await client.from('ingredienten').select('datum, gerecht, lijst, door, bijgewerkt').gte('datum', vanaf);
+      if (error) return null;
+      const uit = {};
+      (data || []).forEach(r => { uit[r.datum] = { gerecht: r.gerecht || '', lijst: Array.isArray(r.lijst) ? r.lijst : [], door: r.door, bijgewerkt: r.bijgewerkt }; });
+      return uit;
     },
 
     /** Werd dit toestel gekoppeld met een link voor een meekijker? (dan een eenvoudig inlogscherm) */

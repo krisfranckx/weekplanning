@@ -28,7 +28,8 @@ of gebruiken. Het verbergen gebeurt dus in de database, niet alleen in het scher
 ## Kiezen wat ze ziet
 
 - **Alles waar Moeke bij staat**: brengen of ophalen door Moeke, als zij kookt, activiteiten en todo's
-  met Moeke erbij. Staat standaard aan zodra je Moeke kiest.
+  met Moeke erbij, en alles met "Moeke" in de titel (bv. "Louis logeert bij Moeke"). Staat standaard
+  aan zodra je Moeke kiest.
 - **Hele onderdelen**: brengen en ophalen, thuis of op kantoor, alle activiteiten, alle
   agenda-afspraken, alle todo's, avondeten.
 - **Per item**: open een activiteit, afspraak uit de agenda of todo en vink **Zichtbaar voor Moeke** aan.
@@ -36,6 +37,18 @@ of gebruiken. Het verbergen gebeurt dus in de database, niet alleen in het scher
 - **Bekijk zoals Moeke** toont precies wat zij ziet.
 - *Meekijken* uitvinken: ze ziet meteen niets meer. **Weghalen** bij haar e-mailadres: haar account
   heeft geen toegang meer.
+
+## Ingrediënten doorgeven
+
+Kookt Moeke op een dag (bv. elke maandag: zet in de standaardweek bij avondeten *Wie kookt* op Moeke),
+dan staat bij haar in de kaart Avondeten de knop **Ingrediënten doorgeven**. Ze vult in wat ze maakt en
+wat er nodig is (één per lijn). Jullie zien dat meteen:
+
+- op **Vandaag** in de kaart *Boodschappen voor Moeke* (voor de komende 6 dagen),
+- in de kaart Avondeten van die dag, en met een winkelkarretje in de weekweergave.
+
+Dit is het enige wat Moeke kan invullen. Supabase laat het alleen toe voor een dag waarop zij volgens
+jullie planning kookt (functie `bewaar_ingredienten`); rechtstreeks in een tabel schrijven kan ze niet.
 
 ## Goed om te weten
 

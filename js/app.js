@@ -23,7 +23,8 @@
     lezer: leesLezer(), // bij de meekijker: het overzicht dat de ouders klaarzetten
     voorbeeld: false, // ouders: bekijken zoals de meekijker het ziet
     lezers: null, // ouders: { lijst } | { fout } met de e-mailadressen van meekijkers
-    lezerStatus: {} // ouders: { verstuurd: ms } | { fout }
+    lezerStatus: {}, // ouders: { verstuurd: ms } | { fout }
+    ingredienten: leesIngredienten() // { 'JJJJ-MM-DD': { gerecht, lijst } } die de meekijker doorgaf
   };
 
   function vandaag() {
@@ -114,7 +115,7 @@
     knop.hidden = st.soort === 'uit' || lezerWelkom();
     knop.textContent = st.tekst;
     knop.dataset.soort = st.soort;
-    if (st.soort === 'ok') { vernieuwAgenda(false); stuurLezerOverzicht(); }
+    if (st.soort === 'ok') { vernieuwAgenda(false); stuurLezerOverzicht(); vernieuwIngredienten(); }
     if (staat.scherm === 'gezin' && !inhoud.contains(document.activeElement)) teken();
   }
 
@@ -473,6 +474,7 @@
     // Thuis of op kantoor: niet in het weekend
     if (L.weekdagIndex(staat.datum) < 5) html += werkBalkHtml(plan);
     html += nieuwKaartHtml();
+    if (isVandaag) html += boodschappenKaartHtml();
 
     if (plan.school) {
       html += '<section class="kaart school-kaart">' +
@@ -518,7 +520,8 @@
       (kok ? ' style="--kleur:' + e(kok.kleur) + '" title="Kookt: ' + e(kok.naam) + '"' : '') +
       ' aria-label="Avondeten: ' + e(plan.eten.wat || 'nog niet beslist') + (kok ? ', kookt: ' + e(kok.naam) : '') + '">' +
       '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2></div>' +
-      '<p class="groot">' + (plan.eten.wat ? e(plan.eten.wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p>' +
+      '<p class="groot">' + (plan.eten.wat ? e(plan.eten.wat) : ingredientenVoor(plan.datum).gerecht ? e(ingredientenVoor(plan.datum).gerecht) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p>' +
+      ingredientenHtml(plan.datum) +
       '</button>';
 
     html += plan.school
@@ -593,7 +596,9 @@
       if (todos.length) {
         html += '<span class="wd-regel klein-grijs">' + ic('vinkje', 'mini') + todos.map(t => e(t.titel)).join(', ') + '</span>';
       }
-      html += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + (plan.eten.wat ? e(plan.eten.wat) : '–') + '</span>';
+      const ingr = ingredientenVoor(L.datumSleutel(datum));
+      html += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + (plan.eten.wat ? e(plan.eten.wat) : ingr.gerecht ? e(ingr.gerecht) : '–') +
+        (ingr.lijst.length ? ' · ' + ic('winkel', 'mini') + ingr.lijst.length : '') + '</span>';
       html += '</span></button></li>';
     }
     html += '</ul><p class="uitleg">Tik op een dag om hem te bekijken of aan te passen.</p>';
@@ -1256,7 +1261,78 @@
   const LZ = window.Lezer;
   const LEZER_SLEUTEL = 'weekplanning.lezer';
   const LEZER_VERSTUURD = 'weekplanning.lezer.verstuurd';
-  const LEZER_ACTIES = ['naar-vandaag', 'open-dag', 'deel-uit', 'voorbeeld-uit', 'geen-lezer'];
+  const LEZER_ACTIES = ['naar-vandaag', 'open-dag', 'deel-uit', 'voorbeeld-uit', 'geen-lezer', 'ingredienten'];
+  const INGR_SLEUTEL = 'weekplanning.ingredienten';
+
+  function leesIngredienten() {
+    try { return JSON.parse(localStorage.getItem('weekplanning.ingredienten')) || {}; } catch (err) { return {}; }
+  }
+
+  function ingredientenVoor(sleutel) {
+    const x = staat.ingredienten && staat.ingredienten[sleutel];
+    return { gerecht: (x && x.gerecht) || '', lijst: (x && Array.isArray(x.lijst)) ? x.lijst : [] };
+  }
+
+  /** Ingrediënten (die de meekijker doorgaf) opnieuw ophalen. */
+  async function vernieuwIngredienten() {
+    const S = window.Sync;
+    if (!S || !S.gebruiker()) return;
+    const r = await S.ingredienten(L.datumSleutel(L.plusDagen(vandaag(), -7)));
+    if (!r) return;
+    if (JSON.stringify(r) === JSON.stringify(staat.ingredienten)) return;
+    staat.ingredienten = r;
+    try { localStorage.setItem(INGR_SLEUTEL, JSON.stringify(r)); } catch (err) { /* geen opslag */ }
+    if (!blad.open && !inhoud.contains(document.activeElement) && staat.scherm !== 'gezin') teken();
+  }
+
+  function lijstHtml(lijst) {
+    return '<ul class="ingredienten">' + lijst.map(x => '<li>' + e(x) + '</li>').join('') + '</ul>';
+  }
+
+  /** Bij de ouders, in de kaart Avondeten: wat er nodig is. */
+  function ingredientenHtml(sleutel) {
+    const x = ingredientenVoor(sleutel);
+    if (!x.lijst.length) return '';
+    return '<p class="klein-grijs ingr-kop">' + ic('winkel', 'mini') + 'Nodig volgens ' + e(lezerNaam()) + '</p>' + lijstHtml(x.lijst);
+  }
+
+  /** Bij de ouders, op vandaag: boodschappen die de meekijker doorgaf voor de komende dagen. */
+  function boodschappenKaartHtml() {
+    const v = L.datumSleutel(vandaag());
+    const tot = L.datumSleutel(L.plusDagen(vandaag(), 6));
+    const dagen = Object.keys(staat.ingredienten || {}).filter(k => k > v && k <= tot && ingredientenVoor(k).lijst.length).sort();
+    if (!dagen.length) return '';
+    return '<section class="kaart boodschappen"><div class="kaart-kop"><span class="icoon">' + ic('winkel') + '</span>' +
+      '<h2>Boodschappen voor ' + e(lezerNaam()) + '</h2></div>' + dagen.map(k => {
+        const x = ingredientenVoor(k);
+        return '<button class="boodschap-dag" data-actie="open-dag" data-datum="' + e(k) + '"><span class="nieuw-datum">' +
+          e(L.datumKort(L.vanSleutel(k))) + '</span>' + (x.gerecht ? e(x.gerecht) : '') + '</button>' + lijstHtml(x.lijst);
+      }).join('') + '</section>';
+  }
+
+  /** Bij de meekijker: ingrediënten doorgeven voor een dag waarop zij kookt. */
+  function bewerkIngredienten(sleutel, eten) {
+    const x = ingredientenVoor(sleutel);
+    const html = '<h2>' + ic('winkel') + 'Ingrediënten voor ' + e(L.datumKort(L.vanSleutel(sleutel))) + '</h2>' +
+      '<label class="veld">Wat maak je?<input type="text" name="gerecht" value="' + e(x.gerecht || (eten && eten.wat) || '') +
+      '" placeholder="bv. Lasagne" autocomplete="off"></label>' +
+      '<label class="veld">Wat is er nodig? Eén per lijn<textarea name="lijst" rows="7" placeholder="500 g gehakt&#10;2 blikken tomaten&#10;lasagnebladen">' +
+      e(x.lijst.join('\n')) + '</textarea></label>' +
+      '<p class="uitleg">Het gezin ziet deze lijst meteen in hun app.</p>' + bladKnoppen();
+    openBlad(html, form => {
+      const f = new FormData(form);
+      const lijst = String(f.get('lijst') || '').split('\n').map(r => r.trim()).filter(Boolean);
+      const gerecht = String(f.get('gerecht') || '').trim();
+      window.Sync.rpc('bewaar_ingredienten', { datum: sleutel, gerecht: gerecht, lijst: lijst })
+        .then(() => {
+          staat.ingredienten = Object.assign({}, staat.ingredienten, { [sleutel]: { gerecht: gerecht, lijst: lijst } });
+          meld(lijst.length ? 'Doorgegeven aan het gezin' : 'Opgeslagen');
+          teken();
+          vernieuwIngredienten();
+        })
+        .catch(fout => meld((fout && fout.message) || 'Er ging iets mis'));
+    });
+  }
 
   function leesLezer() {
     try { return JSON.parse(localStorage.getItem('weekplanning.lezer')) || {}; } catch (err) { return {}; }
@@ -1336,6 +1412,10 @@
       // Uitgelogd (of geen meekijker meer): niets van het overzicht op dit toestel laten staan.
       staat.lezer = {};
       try { localStorage.removeItem(LEZER_SLEUTEL); } catch (err) { /* geen opslag */ }
+      if (!rol) {
+        staat.ingredienten = {};
+        try { localStorage.removeItem(INGR_SLEUTEL); } catch (err) { /* geen opslag */ }
+      }
       if (!rol) staat.scherm = 'gezin';
     }
     teken();
@@ -1583,9 +1663,17 @@
     if (opTijd.length) html += '<section class="kaart lijst dag-todos"><ul class="todos">' + opTijd.map(t => lTodoRij(ov, t, false)).join('') + '</ul></section>';
     if (dag.eten) {
       const kok = ov.leden[dag.eten.kok];
+      const zelf = ov.lid && dag.eten.kok === ov.lid;
+      const ingr = ingredientenVoor(s);
+      const wat = dag.eten.wat || ingr.gerecht;
       html += '<div class="kaart eten' + (kok ? ' getint' : '') + '"' + (kok ? ' style="--kleur:' + e(kok.kleur) + '"' : '') + '>' +
-        '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + e(kok.naam) + '</span>' : '') + '</div>' +
-        '<p class="groot">' + (dag.eten.wat ? e(dag.eten.wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p></div>';
+        '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + (zelf ? 'jij' : e(kok.naam)) + '</span>' : '') + '</div>' +
+        '<p class="groot">' + (wat ? e(wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p>' +
+        (ingr.lijst.length ? '<p class="klein-grijs ingr-kop">' + ic('winkel', 'mini') + 'Nodig</p>' + lijstHtml(ingr.lijst) : '') +
+        (zelf && !staat.voorbeeld
+          ? '<div class="knoppen"><button class="knop secundair" data-actie="ingredienten" data-datum="' + e(s) + '">' + ic('winkel') +
+            (ingr.lijst.length ? 'Ingrediënten aanpassen' : 'Ingrediënten doorgeven') + '</button></div>'
+          : '') + '</div>';
     }
     const iets = Object.keys(dag).some(k => k !== 'vakantie') || todos.length;
     if (!iets) html += lezerLeeg(dag.vakantie ? dag.vakantie + '. Verder niets gedeeld voor deze dag.' : 'Niets gedeeld voor deze dag.');
@@ -1610,7 +1698,13 @@
       }
       if (dag.acts) regels += '<span class="wd-regel klein-grijs">' + ic('activiteit', 'mini') + dag.acts.map(a => e((a.tijd ? a.tijd + ' ' : '') + a.titel)).join(', ') + '</span>';
       if (todos.length) regels += '<span class="wd-regel klein-grijs">' + ic('vinkje', 'mini') + todos.map(t => e(t.titel)).join(', ') + '</span>';
-      if (dag.eten && dag.eten.wat) regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + e(dag.eten.wat) + '</span>';
+      const ingr = ingredientenVoor(s);
+      if (dag.eten && (dag.eten.wat || ingr.gerecht || ingr.lijst.length)) {
+        regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + e(dag.eten.wat || ingr.gerecht || 'Avondeten') +
+          (ingr.lijst.length ? ' · ' + ic('winkel', 'mini') + ingr.lijst.length : '') + '</span>';
+      } else if (dag.eten && ov.lid && dag.eten.kok === ov.lid) {
+        regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + 'Jij kookt</span>';
+      }
       html += (regels || '<span class="wd-regel klein-grijs">' + (s < ov.van || s > ov.tot ? 'Niet gedeeld' : '–') + '</span>') + '</span></button></li>';
     }
     return html + '</ul>';
@@ -1950,6 +2044,13 @@
         staat.scherm = 'gezin';
         teken();
         break;
+      case 'ingredienten': {
+        if (!isLezer()) break;
+        const ov = staat.lezer.overzicht;
+        const dag = ov && ov.dagen && ov.dagen[knop.dataset.datum];
+        if (dag && dag.eten) bewerkIngredienten(knop.dataset.datum, dag.eten);
+        break;
+      }
       case 'lezer-link':
         kopieerKoppelLink(true);
         break;
@@ -2206,6 +2307,7 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     vernieuwAgenda(false);
+    vernieuwIngredienten();
     const nu = L.datumSleutel(vandaag());
     if (nu !== laatstGetekendeVandaag) {
       if (L.datumSleutel(staat.datum) === laatstGetekendeVandaag) staat.datum = vandaag();
@@ -2236,7 +2338,8 @@
       opNieuweData: nieuweGedeeldeData,
       opStatus: tekenDeelstatus,
       opRol: nieuweRol,
-      opLezerData: nieuwLezerOverzicht
+      opLezerData: nieuwLezerOverzicht,
+      opIngredienten: vernieuwIngredienten
     });
     if (gekoppeld) {
       staat.scherm = 'gezin';

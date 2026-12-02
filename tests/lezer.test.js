@@ -132,3 +132,19 @@ test('vinkje blijft bewaard: normaliseren, todo wijzigen, vaste activiteit één
   assert.ok(Z.zichtbaar(Object.assign({}, d, { lezer: { aan: true } }), 'activiteit', kopie));
   assert.ok(!Z.zichtbaar(Object.assign({}, d, { lezer: { aan: false } }), 'activiteit', kopie), 'uit = niets');
 });
+
+test('naam van de meekijker in de titel telt ook', () => {
+  const d = L.standaardData();
+  d.leden.push({ id: 'moeke', naam: 'Moeke', rol: 'andere', kleur: '#123456' });
+  L.bewaarTodo(d, { titel: 'Moeke bellen voor kerst', deadline: '2026-12-05' });
+  L.bewaarTodo(d, { titel: 'Bomoeke-tekening', deadline: '2026-12-05' });
+  L.bewaarActiviteit(d, woensdag, { titel: 'Etentje bij moeke', tijd: '19:00', wie: [] }, 'dag');
+  d.lezer = { aan: true, lid: 'moeke' };
+  let ov = Z.maakOverzicht(d, { vandaag: woensdag });
+  assert.deepEqual(ov.todos.map(t => t.titel), ['Moeke bellen voor kerst']);
+  assert.deepEqual(ov.dagen['2026-12-02'].acts.map(a => a.titel), ['Etentje bij moeke']);
+  assert.equal(ov.lid, 'moeke');
+  d.lezer.metLid = false;
+  ov = Z.maakOverzicht(d, { vandaag: woensdag });
+  assert.deepEqual(ov.todos, []);
+});
