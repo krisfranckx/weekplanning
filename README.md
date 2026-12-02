@@ -60,6 +60,7 @@ De tests (Node, ingebouwde testrunner) controleren de planningslogica in `js/log
 | `js/logica.js` | Datums, standaardweek en aanpassingen per dag (zonder schermcode, testbaar) |
 | `js/app.js` | Schermen en bediening |
 | `js/agenda.js` | Agenda (ICS) lezen en herhalingen uitrekenen, voor de afspraken uit WeekCal |
+| `js/lezer.js` | Wat de meekijker (bv. Moeke) ziet: het overzicht dat de ouders klaarzetten |
 | `js/sync.js` | Live delen via Supabase (inloggen, versturen, live updates, offline wachtrij) |
 | `supabase/opzet.sql` | Tabellen en beveiliging voor Supabase |
 | `sw.js`, `manifest.webmanifest`, `icoon.svg` | Installeren op het beginscherm en offline werken |
@@ -68,6 +69,11 @@ De tests (Node, ingebouwde testrunner) controleren de planningslogica in `js/log
 
 Optioneel, via een gratis Supabase-project. Volg het stappenplan in [DELEN.md](DELEN.md).
 Zonder Supabase werkt de app gewoon lokaal op één toestel.
+
+## Meekijken (bv. Moeke)
+
+Een apart account dat alleen kan lezen wat jullie kiezen, met een eigen dashboard (vandaag, de
+komende weken, todo's). Afgeschermd in Supabase zelf. Zie [MEEKIJKEN.md](MEEKIJKEN.md).
 
 ## Todo's toevoegen met Siri
 

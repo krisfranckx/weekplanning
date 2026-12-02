@@ -191,14 +191,16 @@
       ? data.gerechten.filter(g => typeof g === 'string')
       : STANDAARD_GERECHTEN.slice();
     uit.todos = Array.isArray(data.todos)
-      ? data.todos.filter(t => t && t.id && typeof t.titel === 'string').map(t => ({
+      ? data.todos.filter(t => t && t.id && typeof t.titel === 'string').map(t => Object.assign({
         id: t.id, titel: t.titel, deadline: typeof t.deadline === 'string' ? t.deadline : null,
         wie: t.wie || null, klaar: !!t.klaar
-      }))
+      }, t.lezer === true ? { lezer: true } : {}))
       : [];
     uit.vakanties = data.vakanties !== false;
     // Afvalophaling: wordt in js/afval.js verder nagekeken.
     if (data.afval && typeof data.afval === 'object') uit.afval = data.afval;
+    // Wat de meekijker (bv. Moeke) mag zien: wordt in js/lezer.js verder nagekeken.
+    if (data.lezer && typeof data.lezer === 'object') uit.lezer = data.lezer;
     uit.agendaWie = {};
     if (data.agendaWie && typeof data.agendaWie === 'object') {
       Object.keys(data.agendaWie).forEach(k => {
@@ -361,6 +363,7 @@
       wie: Array.isArray(activiteit.wie) ? activiteit.wie.slice() : []
     };
     if (bereik === 'week' && /^\d{4}-\d{2}-\d{2}$/.test(activiteit.tot || '')) act.tot = activiteit.tot;
+    if (activiteit.lezer === true) act.lezer = true; // ook zichtbaar voor de meekijker
     const isVast = patroon.activiteiten.some(a => a.id === act.id);
 
     if (isVast && bereik === 'dag') {
@@ -579,6 +582,9 @@
       wie: todo.wie || null,
       klaar: bestaand ? !!(todo.klaar !== undefined ? todo.klaar : bestaand.klaar) : !!todo.klaar
     };
+    const lezer = todo.lezer !== undefined ? todo.lezer === true : !!(bestaand && bestaand.lezer);
+    if (lezer) nieuw.lezer = true; // ook zichtbaar voor de meekijker
+    else if (bestaand) delete bestaand.lezer;
     if (bestaand) Object.assign(bestaand, nieuw);
     else data.todos.push(nieuw);
     return bestaand || nieuw;

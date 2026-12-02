@@ -1,0 +1,58 @@
+# Meekijken (bv. Moeke)
+
+Een meekijker krijgt een eigen account en ziet een eenvoudig dashboard: **Vandaag**, **Week** (deze
+week en 8 weken vooruit) en **Todo's**. Ze kan niets wijzigen of afvinken. Kris en Eva kiezen wat ze ziet;
+**standaard ziet ze niets**.
+
+## Zo is het afgeschermd
+
+De volledige planning staat in de tabel `planning`, die alleen ouders kunnen lezen. Voor de meekijker
+zet de app van de ouders een apart overzicht in de tabel `lezer_planning`, met enkel wat jullie
+aanvinkten. Het account van de meekijker staat in `toegelaten` met rol `lezer` en kan alleen die tabel
+lezen (Row Level Security in Supabase). Ze kan ook geen agenda-links, Siri-sleutels of meldingen zien
+of gebruiken. Het verbergen gebeurt dus in de database, niet alleen in het scherm.
+
+## Eén keer instellen
+
+1. **Supabase**: open **SQL Editor**, plak de nieuwste [`supabase/opzet.sql`](supabase/opzet.sql)
+   (met jullie twee e-mailadressen onderaan) en klik op **Run**. Bestaande gegevens blijven staan.
+2. **Gezin > Gezinsleden**: voeg Moeke toe (rol *andere*), als ze er nog niet staat.
+3. **Gezin > Meekijken**: vink *Iemand mag meekijken* aan en kies bij *Wie kijkt mee?* Moeke.
+4. Vul haar e-mailadres in en tik op **Toegang geven**.
+5. Tik op **Link voor Moeke kopiëren** en stuur haar de link. Ze opent hem, tikt op
+   **Account aanmaken** met dat e-mailadres en kiest zelf een wachtwoord. Doe dit liefst meteen,
+   zeker als *Confirm email* in Supabase uit staat.
+   - iPhone, app op het beginscherm: die heeft een eigen geheugen. Laat haar de link daar plakken bij
+     **Gezin > Samen delen > Koppel-link plakken**.
+
+## Kiezen wat ze ziet
+
+- **Alles waar Moeke bij staat**: brengen of ophalen door Moeke, als zij kookt, activiteiten en todo's
+  met Moeke erbij, en alles met "Moeke" in de titel (bv. "Louis logeert bij Moeke"). Staat standaard
+  aan zodra je Moeke kiest.
+- **Hele onderdelen**: brengen en ophalen, thuis of op kantoor, alle activiteiten, alle
+  agenda-afspraken, alle todo's, avondeten.
+- **Per item**: open een activiteit, afspraak uit de agenda of todo en vink **Zichtbaar voor Moeke** aan.
+  Bij jullie staat er dan een oogje naast.
+- **Bekijk zoals Moeke** toont precies wat zij ziet.
+- *Meekijken* uitvinken: ze ziet meteen niets meer. **Weghalen** bij haar e-mailadres: haar account
+  heeft geen toegang meer.
+
+## Ingrediënten doorgeven
+
+Kookt Moeke op een dag (bv. elke maandag: zet in de standaardweek bij avondeten *Wie kookt* op Moeke),
+dan staat bij haar in de kaart Avondeten de knop **Ingrediënten doorgeven**. Ze vult in wat ze maakt en
+wat er nodig is (één per lijn). Jullie zien dat meteen:
+
+- op **Vandaag** in de kaart *Boodschappen voor Moeke* (voor de komende 6 dagen),
+- in de kaart Avondeten van die dag, en met een winkelkarretje in de weekweergave.
+
+Dit is het enige wat Moeke kan invullen. Supabase laat het alleen toe voor een dag waarop zij volgens
+jullie planning kookt (functie `bewaar_ingredienten`); rechtstreeks in een tabel schrijven kan ze niet.
+
+## Goed om te weten
+
+- Het overzicht wordt bijgewerkt wanneer een ouder iets wijzigt of de app opent. Opent niemand de app
+  een tijd, dan blijft haar overzicht staan zoals het was (onderaan staat wanneer het bijgewerkt is).
+- Afgevinkte todo's blijven twee weken zichtbaar bij *Gedaan*, zodat ze kan opvolgen wat klaar is.
+- Pushmeldingen en Siri werken alleen voor ouders.
