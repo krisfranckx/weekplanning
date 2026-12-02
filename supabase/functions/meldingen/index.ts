@@ -814,6 +814,29 @@
     };
   }
 
+  /**
+   * Zaterdag: de boodschappen die de meekijker (bv. Moeke) doorgaf voor de dagen erna (zondag t/m
+   * zaterdag), zodat het weekend er nog is om ze te kopen. lijsten = { 'JJJJ-MM-DD': { gerecht, lijst } }.
+   * Geeft { titel, tekst } of null (geen zaterdag of niets doorgegeven).
+   */
+  function boodschappenMelding(data, lijsten, vandaag) {
+    if (weekdagIndex(vandaag) !== 5) return null;
+    const van = datumSleutel(plusDagen(vandaag, 1));
+    const tot = datumSleutel(plusDagen(vandaag, 7));
+    const dagen = Object.keys(lijsten || {}).filter(k => k >= van && k <= tot &&
+      Array.isArray(lijsten[k].lijst) && lijsten[k].lijst.length).sort();
+    if (!dagen.length) return null;
+    const meekijker = data.lezer && data.lezer.lid ? lid(data, data.lezer.lid) : null;
+    const naam = meekijker ? meekijker.naam : 'Moeke';
+    return {
+      titel: 'Boodschappen voor ' + naam,
+      tekst: dagen.map(k => {
+        const x = lijsten[k];
+        return datumKort(vanSleutel(k)) + (x.gerecht ? ' (' + x.gerecht + ')' : '') + ': ' + x.lijst.join(', ');
+      }).join('\n')
+    };
+  }
+
   const Logica = {
     DAGEN, DAGEN_KORT, MAANDEN, KLEUREN, DAGVELDEN,
     weekdagIndex, datumSleutel, vanSleutel, plusDagen, maandagVan, zelfdeDag,
@@ -823,7 +846,7 @@
     ruimOudeAanpassingenOp, lid, verwijderLid, volgendeKleur, zetNamen, leesGezinLink,
     voegGerechtToe, verwijderGerecht, gerechtenLijst, zoekGerecht,
     verschillen, voegWijzigingenToe,
-    WERKPLEKKEN, zetWerk, herstelWerk, vakantieOp, ochtendMelding, todoMelding,
+    WERKPLEKKEN, zetWerk, herstelWerk, vakantieOp, ochtendMelding, todoMelding, boodschappenMelding,
     agendaWieVoor, zetAgendaWie, wisAgendaWie, agendaTekstVoor, zetAgendaTekst,
     bewaarTodo, verwijderTodo, zetTodoKlaar, sorteerTodos, todosVoorDag, todoGroepen
   };
@@ -968,8 +991,12 @@ export function isTijd(nu, tijd, laatst) {
 }
 
 /** Welke meldingen moeten nu naar dit toestel? [{ soort, bericht|null }] */
-export function teSturen(L, data, ab, nu) {
+export function teSturen(L, data, ab, nu, ingredienten) {
   const uit = [];
+  // Zaterdag, op het uur van de ochtendmelding: boodschappen die de meekijker (Moeke) doorgaf.
+  if (L.weekdagIndex(nu.datum) === 5 && isTijd(nu, ab.ochtend_tijd, ab.laatst_boodschap)) {
+    uit.push({ soort: 'boodschap', bericht: L.boodschappenMelding(data, ingredienten || {}, nu.datum) });
+  }
   if (ab.ochtend && isTijd(nu, ab.ochtend_tijd, ab.laatst_ochtend)) {
     uit.push({ soort: 'ochtend', bericht: L.ochtendMelding(data, nu.datum, { ookZonderSchool: ab.zonder_school }) });
   }
@@ -995,14 +1022,28 @@ async function planning(L) {
   return L.normaliseer(rij ? rij.data : null);
 }
 
+/** Ingrediëntenlijsten van de meekijker vanaf `vanaf` ({} als de tabel er (nog) niet is). */
+async function boodschappen(vanaf) {
+  try {
+    const rijen = await db('ingredienten?select=datum,gerecht,lijst&datum=gte.' + vanaf);
+    const uit = {};
+    rijen.forEach(r => { uit[r.datum] = { gerecht: r.gerecht || '', lijst: Array.isArray(r.lijst) ? r.lijst : [] }; });
+    return uit;
+  } catch (fout) {
+    console.warn('Ingrediënten niet gelezen', fout);
+    return {};
+  }
+}
+
 async function tik(L, sleutels) {
   const abonnementen = await db('push_abonnementen?select=*');
   if (!abonnementen.length) return { verstuurd: 0 };
   const nu = nuInBelgie();
   const data = await planning(L);
+  const ingredienten = L.weekdagIndex(nu.datum) === 5 ? await boodschappen(nu.sleutel) : {};
   let verstuurd = 0;
   for (const ab of abonnementen) {
-    const lijst = teSturen(L, data, ab, nu);
+    const lijst = teSturen(L, data, ab, nu, ingredienten);
     if (!lijst.length) continue;
     const gezien = {};
     let weg = false;

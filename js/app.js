@@ -4,7 +4,7 @@
 
   const L = window.Logica;
   const OPSLAG_SLEUTEL = 'weekplanning.v1';
-  const APP_VERSIE = '28 (2 dec 2026)';
+  const APP_VERSIE = '29 (2 dec 2026)';
   const AGENDA_SLEUTEL = 'weekplanning.agenda';
   const AGENDA_INTERVAL = 15 * 60 * 1000; // agenda hoogstens om de 15 minuten opnieuw ophalen
 
@@ -1028,6 +1028,7 @@
     html += '<p class="uitleg">Meldingen gelden voor dit toestel. Je partner zet ze op de eigen gsm apart aan, met eigen tijden.</p>' +
       '<label class="veld">Ik ben' + persoonKeuze('lid', gekozenLid, 'Kies wie je bent').replace('<select ', '<select data-melding="lid" ') + '</label>' +
       '<label class="vinkje"><input type="checkbox" data-melding="ochtend"' + (m.ochtend ? ' checked' : '') + '> Ochtendmelding: wie brengt, ophaalt en kookt</label>' +
+      (lezerInst().aan ? '<p class="uitleg melding-sub">Op zaterdag komt op dit uur ook een melding met de boodschappen die ' + e(lezerNaam()) + ' doorgaf voor de week erna.</p>' : '') +
       '<div class="melding-sub"><label>om <input type="time" data-melding="ochtendTijd" value="' + e(m.ochtendTijd) + '"></label>' +
       '<label class="vinkje"><input type="checkbox" data-melding="zonderSchool"' + (m.zonderSchool ? ' checked' : '') + '> ook op dagen zonder school</label></div>' +
       '<label class="vinkje"><input type="checkbox" data-melding="todos"' + (m.todos ? ' checked' : '') + '> Herinnering de avond vóór de deadline van een todo</label>' +

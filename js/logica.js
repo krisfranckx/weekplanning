@@ -800,6 +800,29 @@
     };
   }
 
+  /**
+   * Zaterdag: de boodschappen die de meekijker (bv. Moeke) doorgaf voor de dagen erna (zondag t/m
+   * zaterdag), zodat het weekend er nog is om ze te kopen. lijsten = { 'JJJJ-MM-DD': { gerecht, lijst } }.
+   * Geeft { titel, tekst } of null (geen zaterdag of niets doorgegeven).
+   */
+  function boodschappenMelding(data, lijsten, vandaag) {
+    if (weekdagIndex(vandaag) !== 5) return null;
+    const van = datumSleutel(plusDagen(vandaag, 1));
+    const tot = datumSleutel(plusDagen(vandaag, 7));
+    const dagen = Object.keys(lijsten || {}).filter(k => k >= van && k <= tot &&
+      Array.isArray(lijsten[k].lijst) && lijsten[k].lijst.length).sort();
+    if (!dagen.length) return null;
+    const meekijker = data.lezer && data.lezer.lid ? lid(data, data.lezer.lid) : null;
+    const naam = meekijker ? meekijker.naam : 'Moeke';
+    return {
+      titel: 'Boodschappen voor ' + naam,
+      tekst: dagen.map(k => {
+        const x = lijsten[k];
+        return datumKort(vanSleutel(k)) + (x.gerecht ? ' (' + x.gerecht + ')' : '') + ': ' + x.lijst.join(', ');
+      }).join('\n')
+    };
+  }
+
   const Logica = {
     DAGEN, DAGEN_KORT, MAANDEN, KLEUREN, DAGVELDEN,
     weekdagIndex, datumSleutel, vanSleutel, plusDagen, maandagVan, zelfdeDag,
@@ -809,7 +832,7 @@
     ruimOudeAanpassingenOp, lid, verwijderLid, volgendeKleur, zetNamen, leesGezinLink,
     voegGerechtToe, verwijderGerecht, gerechtenLijst, zoekGerecht,
     verschillen, voegWijzigingenToe,
-    WERKPLEKKEN, zetWerk, herstelWerk, vakantieOp, ochtendMelding, todoMelding,
+    WERKPLEKKEN, zetWerk, herstelWerk, vakantieOp, ochtendMelding, todoMelding, boodschappenMelding,
     agendaWieVoor, zetAgendaWie, wisAgendaWie, agendaTekstVoor, zetAgendaTekst,
     bewaarTodo, verwijderTodo, zetTodoKlaar, sorteerTodos, todosVoorDag, todoGroepen
   };

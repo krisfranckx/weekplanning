@@ -385,9 +385,12 @@ create table if not exists public.push_abonnementen (
   todo_tijd text not null default '19:00',
   laatst_ochtend text,
   laatst_todo text,
+  laatst_boodschap text,
   bijgewerkt timestamptz not null default now()
 );
 alter table public.push_abonnementen enable row level security;
+-- Sinds versie 29: zaterdagmelding met de boodschappen van de meekijker.
+alter table public.push_abonnementen add column if not exists laatst_boodschap text;
 
 revoke all on public.push_sleutels, public.push_abonnementen from anon, authenticated;
 grant all on public.push_sleutels, public.push_abonnementen to service_role;
