@@ -672,3 +672,20 @@ textarea { resize: vertical; line-height: 1.45; font-family: inherit; }
 .eten .knoppen { margin-bottom: 0; }
 .boodschap-dag { display: block; width: 100%; text-align: left; border: none; background: none; padding: 6px 0 2px; font-weight: 650; }
 .boodschappen .ingredienten { margin-bottom: 6px; }
+
+/* ---------- Opgesplitst avondeten ---------- */
+.eten.gesplitst { display: flex; flex-direction: column; gap: 10px; }
+.eten-delen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.eten-deel {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; min-width: 0;
+  padding: 10px 12px; border: 1px solid var(--lijn); border-radius: 12px; color: var(--tekst); font: inherit;
+}
+.eten-deel:not(.getint) { background: var(--veld); }
+.eten-deel.getint { border-color: color-mix(in srgb, var(--kleur) 40%, var(--lijn)); }
+.eten-deel .groot { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.eten-voor { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; color: var(--grijs); }
+.eten-deel.getint .eten-voor { color: color-mix(in srgb, var(--kleur) 70%, var(--tekst)); }
+.eten-kok { font-size: .8rem; color: var(--grijs); }
+.eten-deel.getint .eten-kok { color: var(--tekst); opacity: .75; }
+.vinkje.opsplitsen { margin-top: 16px; font-size: .9rem; color: var(--tekst); }
+.apart-deel { margin-top: 4px; padding: 4px 12px 12px; border-left: 3px solid var(--accent-rand); }

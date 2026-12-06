@@ -4,7 +4,7 @@
 
   const L = window.Logica;
   const OPSLAG_SLEUTEL = 'weekplanning.v1';
-  const APP_VERSIE = '30 (2 dec 2026)';
+  const APP_VERSIE = '31 (6 dec 2026)';
   const AGENDA_SLEUTEL = 'weekplanning.agenda';
   const AGENDA_INTERVAL = 15 * 60 * 1000; // agenda hoogstens om de 15 minuten opnieuw ophalen
 
@@ -364,6 +364,40 @@
   const ic = (naam, klasse) => window.Icoon(naam, klasse);
   const initiaal = naam => e(String(naam || '?').trim().charAt(0).toUpperCase());
 
+  /**
+   * Opgesplitst avondeten als twee delen naast elkaar: het gewone gerecht en wat
+   * iemand apart eet. `lidVan(id)` geeft { naam, kleur } of null.
+   */
+  function etenDelenHtml(eten, lidVan, attrs, tag, jijId) {
+    const ap = eten.apart;
+    const namen = (ap.voor || []).map(lidVan).filter(Boolean);
+    const kokNaam = l => l ? (jijId && l === lidVan(jijId) ? 'jij' : l.naam) : '';
+    const deel = (label, wat, kokId) => {
+      const k = lidVan(kokId);
+      return '<' + tag + ' class="eten-deel' + (k ? ' getint' : '') + '"' + (attrs || '') +
+        (k ? ' style="--kleur:' + e(k.kleur) + '"' : '') +
+        ' aria-label="' + e(label + ': ' + (wat || 'nog niet beslist') + (k ? ', kookt: ' + kokNaam(k) : '')) + '">' +
+        '<span class="eten-voor">' + e(label) + '</span>' +
+        '<span class="groot">' + (wat ? e(wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</span>' +
+        (k ? '<span class="eten-kok">Kookt: ' + e(kokNaam(k)) + '</span>' : '') +
+        '</' + tag + '>';
+    };
+    return '<div class="eten-delen">' +
+      deel(namen.length ? 'De anderen' : 'Iedereen', eten.wat, eten.kok) +
+      deel(namen.length ? namen.map(l => l.naam).join(' en ') : 'Apart', ap.wat, ap.kok) +
+      '</div>';
+  }
+
+  /** Korte tekst voor de weeklijst: "Pizza · Eva: Salade". */
+  function etenKort(eten, wat, lidVan) {
+    let t = wat ? e(wat) : '–';
+    if (eten.apart) {
+      const namen = (eten.apart.voor || []).map(lidVan).filter(Boolean).map(l => l.naam);
+      t += ' · ' + e(namen.length ? namen.join(' en ') : 'Apart') + ': ' + (eten.apart.wat ? e(eten.apart.wat) : '?');
+    }
+    return t;
+  }
+
   function persoon(id, leegTekst) {
     const lid = L.lid(staat.data, id);
     if (!lid) return '<span class="persoon leeg">' + e(leegTekst || 'Nog niemand') + '</span>';
@@ -516,6 +550,14 @@
     // Avondeten
     // Wie kookt: kleur van de persoon als achtergrond, zoals bij brengen en ophalen
     const kok = L.lid(staat.data, plan.eten.kok);
+    if (plan.eten.apart) {
+      // Opgesplitst: het blok valt in twee delen, elk met de kleur van zijn eigen kok.
+      const ingr = ingredientenVoor(plan.datum);
+      html += '<section class="kaart eten gesplitst"><div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2></div>' +
+        etenDelenHtml(Object.assign({}, plan.eten, { wat: plan.eten.wat || ingr.gerecht }), id => L.lid(staat.data, id),
+          ' data-actie="bewerk" data-veld="eten"', 'button') +
+        ingredientenHtml(plan.datum) + '</section>';
+    } else
     html += '<button class="kaart eten' + (kok ? ' getint' : '') + '" data-actie="bewerk" data-veld="eten"' +
       (kok ? ' style="--kleur:' + e(kok.kleur) + '" title="Kookt: ' + e(kok.naam) + '"' : '') +
       ' aria-label="Avondeten: ' + e(plan.eten.wat || 'nog niet beslist') + (kok ? ', kookt: ' + e(kok.naam) : '') + '">' +
@@ -597,7 +639,7 @@
         html += '<span class="wd-regel klein-grijs">' + ic('vinkje', 'mini') + todos.map(t => e(t.titel)).join(', ') + '</span>';
       }
       const ingr = ingredientenVoor(L.datumSleutel(datum));
-      html += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + (plan.eten.wat ? e(plan.eten.wat) : ingr.gerecht ? e(ingr.gerecht) : '–') +
+      html += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + etenKort(plan.eten, plan.eten.wat || ingr.gerecht, id => L.lid(staat.data, id)) +
         (ingr.lijst.length ? ' · ' + ic('winkel', 'mini') + ingr.lijst.length : '') + '</span>';
       html += '</span></button></li>';
     }
@@ -757,6 +799,8 @@
         '<span class="klein-grijs">' + ic('bestek', 'mini') + 'Avondeten</span>' +
         '<span class="eten-wat">' + (dag.eten.wat ? e(dag.eten.wat) : '<span class="leeg-tekst">Kies een gerecht</span>') + '</span>' +
         (dag.eten.kok ? '<span class="klein-grijs">Kookt: ' + persoon(dag.eten.kok) + '</span>' : '') +
+        (dag.eten.apart ? '<span class="eten-wat">' + etenKort({ apart: dag.eten.apart }, '', id => L.lid(staat.data, id)).replace(/^–\s·\s/, '') + '</span>' +
+          (dag.eten.apart.kok ? '<span class="klein-grijs">Kookt: ' + persoon(dag.eten.apart.kok) + '</span>' : '') : '') +
         '</button>' +
         '</div>';
       html += '<div class="sw-acts">' + dag.activiteiten.map(a =>
@@ -1667,9 +1711,13 @@
       const zelf = ov.lid && dag.eten.kok === ov.lid;
       const ingr = ingredientenVoor(s);
       const wat = dag.eten.wat || ingr.gerecht;
-      html += '<div class="kaart eten' + (kok ? ' getint' : '') + '"' + (kok ? ' style="--kleur:' + e(kok.kleur) + '"' : '') + '>' +
-        '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + (zelf && !staat.voorbeeld ? 'jij' : e(kok.naam)) + '</span>' : '') + '</div>' +
-        '<p class="groot">' + (wat ? e(wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p>' +
+      const gesplitst = !!dag.eten.apart;
+      html += (gesplitst
+        ? '<div class="kaart eten gesplitst"><div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2></div>' +
+          etenDelenHtml(Object.assign({}, dag.eten, { wat: wat }), id => ov.leden[id] || null, '', 'div', staat.voorbeeld ? null : ov.lid)
+        : '<div class="kaart eten' + (kok ? ' getint' : '') + '"' + (kok ? ' style="--kleur:' + e(kok.kleur) + '"' : '') + '>' +
+          '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + (zelf && !staat.voorbeeld ? 'jij' : e(kok.naam)) + '</span>' : '') + '</div>' +
+          '<p class="groot">' + (wat ? e(wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p>') +
         (ingr.lijst.length ? '<p class="klein-grijs ingr-kop">' + ic('winkel', 'mini') + 'Nodig</p>' + lijstHtml(ingr.lijst) : '') +
         (zelf && !staat.voorbeeld
           ? '<div class="knoppen"><button class="knop secundair" data-actie="ingredienten" data-datum="' + e(s) + '">' + ic('winkel') +
@@ -1703,9 +1751,9 @@
       if (todos.length) regels += '<span class="wd-regel klein-grijs">' + ic('vinkje', 'mini') + todos.map(t => e(t.titel)).join(', ') + '</span>';
       const ingr = ingredientenVoor(s);
       if (dag.eten && (dag.eten.wat || ingr.gerecht || ingr.lijst.length)) {
-        regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + e(dag.eten.wat || ingr.gerecht || 'Avondeten') +
+        regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + etenKort(dag.eten, dag.eten.wat || ingr.gerecht || 'Avondeten', id => ov.leden[id] || null) +
           (ingr.lijst.length ? ' · ' + ic('winkel', 'mini') + ingr.lijst.length : '') + '</span>';
-      } else if (dag.eten && ov.lid && dag.eten.kok === ov.lid) {
+      } else if (dag.eten && ov.lid && (dag.eten.kok === ov.lid || (dag.eten.apart && dag.eten.apart.kok === ov.lid))) {
         regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + 'Jij kookt</span>';
       }
       html += (regels || '<span class="wd-regel klein-grijs">' + (s < ov.van || s > ov.tot ? 'Niet gedeeld' : '–') + '</span>') + '</span></button></li>';
@@ -1836,8 +1884,17 @@
     } else if (veld === 'eten') {
       html = '<h2>' + ic('bestek') + 'Avondeten</h2>' +
         '<label class="veld">Wat eten we?<input type="text" name="wat" value="' + e(plan.eten.wat) + '" placeholder="Kies hieronder of typ een nieuw gerecht" autocomplete="off"></label>' +
-        '<div class="gerecht-keuze" id="gerecht-keuze">' + gerechtChips('') + '</div>' +
+        '<div class="gerecht-keuze" id="gerecht-keuze" data-veld="wat">' + gerechtChips('') + '</div>' +
         '<p class="veld-label">Wie kookt?</p>' + persoonChips('kok', plan.eten.kok, false, true);
+      const ap = plan.eten.apart || null;
+      html += '<label class="vinkje opsplitsen"><input type="checkbox" name="opsplitsen"' + (ap ? ' checked' : '') +
+        '> Opsplitsen: iemand eet iets anders</label>' +
+        '<div class="apart-deel"' + (ap ? '' : ' hidden') + '>' +
+        '<p class="veld-label">Wie eet iets anders?</p>' + persoonChips('apart.voor', ap ? ap.voor : [], true) +
+        '<label class="veld">Wat eet die?<input type="text" name="apart.wat" value="' + e(ap ? ap.wat : '') + '" placeholder="Kies hieronder of typ een nieuw gerecht" autocomplete="off"></label>' +
+        '<div class="gerecht-keuze" data-veld="apart.wat">' + gerechtChips(ap ? ap.wat : '') + '</div>' +
+        '<p class="veld-label">Wie kookt dat?</p>' + persoonChips('apart.kok', ap ? ap.kok : null, false, true) +
+        '</div>';
     } else if (veld === 'school') {
       html = '<h2>' + ic('boek') + 'School</h2>' +
         '<div class="chips">' +
@@ -1861,14 +1918,21 @@
       const f = new FormData(form);
       let waarde;
       if (veld === 'brengen' || veld === 'halen') waarde = { wie: f.get('wie') || null, tijd: f.get('tijd') || '' };
-      else if (veld === 'eten') waarde = { wat: (f.get('wat') || '').trim(), kok: f.get('kok') || null };
+      else if (veld === 'eten') {
+        waarde = { wat: (f.get('wat') || '').trim(), kok: f.get('kok') || null };
+        if (f.get('opsplitsen')) {
+          waarde.apart = { wat: (f.get('apart.wat') || '').trim(), kok: f.get('apart.kok') || null, voor: f.getAll('apart.voor') };
+        }
+      }
       else waarde = f.get('school') === 'ja';
       const bereik = f.get('bereik');
       if (alleenWeek) staat.data.week[weekdag][veld] = waarde; // dagaanpassingen niet aanraken
       else L.zetVeld(staat.data, datum, veld, waarde, bereik);
       const nieuwGerecht = veld === 'eten' && L.voegGerechtToe(staat.data, waarde.wat);
+      const nieuwApart = veld === 'eten' && waarde.apart && L.voegGerechtToe(staat.data, waarde.apart.wat);
+      const nieuwe = [nieuwGerecht && waarde.wat, nieuwApart && waarde.apart.wat].filter(Boolean);
       bewaar((bereik === 'week' ? 'Opgeslagen voor elke ' + weekdagNaam(datum) : 'Opgeslagen voor ' + L.datumKort(datum)) +
-        (nieuwGerecht ? '. ' + waarde.wat + ' staat nu in de gerechtenlijst' : ''));
+        (nieuwe.length ? '. ' + nieuwe.join(' en ') + (nieuwe.length > 1 ? ' staan' : ' staat') + ' nu in de gerechtenlijst' : ''));
     });
   }
 
@@ -1967,23 +2031,29 @@
 
   // Einddatum alleen tonen als de activiteit elke week terugkomt
   bladForm.addEventListener('change', ev => {
+    if (ev.target.name === 'opsplitsen') {
+      const deel = bladForm.querySelector('.apart-deel');
+      if (deel) deel.hidden = !ev.target.checked;
+      return;
+    }
     if (ev.target.name !== 'bereik') return;
     const veld = bladForm.querySelector('.tot-veld');
     if (veld) veld.hidden = ev.target.value !== 'week';
   });
 
   bladForm.addEventListener('input', ev => {
-    if (ev.target.name !== 'wat') return;
-    const doos = bladForm.querySelector('#gerecht-keuze');
+    if (ev.target.name !== 'wat' && ev.target.name !== 'apart.wat') return;
+    const doos = bladForm.querySelector('.gerecht-keuze[data-veld="' + ev.target.name + '"]');
     if (doos) doos.innerHTML = gerechtChips(ev.target.value);
   });
 
   bladForm.addEventListener('click', ev => {
     const gerecht = ev.target.closest('[data-gerecht]');
     if (gerecht) {
-      const veld = bladForm.querySelector('input[name=wat]');
+      const doos = gerecht.closest('.gerecht-keuze');
+      const veld = bladForm.querySelector('input[name="' + ((doos && doos.dataset.veld) || 'wat') + '"]');
       veld.value = gerecht.dataset.gerecht;
-      bladForm.querySelector('#gerecht-keuze').innerHTML = gerechtChips(veld.value);
+      doos.innerHTML = gerechtChips(veld.value);
       return;
     }
     const knop = ev.target.closest('[data-blad]');

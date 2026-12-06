@@ -225,14 +225,16 @@
         school: typeof bron.school === 'boolean' ? bron.school : leeg.school,
         brengen: Object.assign(leeg.brengen, bron.brengen),
         halen: Object.assign(leeg.halen, bron.halen),
-        eten: Object.assign(leeg.eten, bron.eten),
+        eten: geldigEten(Object.assign(leeg.eten, bron.eten)),
         werk: geldigWerk(bron.werk),
         activiteiten: Array.isArray(bron.activiteiten) ? bron.activiteiten : []
       });
     }
     // Gerechten die al in de planning staan, horen ook in de lijst.
-    uit.week.forEach(d => voegGerechtToe(uit, d.eten.wat));
-    Object.values(uit.aanpassingen).forEach(a => { if (a && a.eten) voegGerechtToe(uit, a.eten.wat); });
+    Object.values(uit.aanpassingen).forEach(a => { if (a && a.eten) a.eten = geldigEten(a.eten); });
+    const gerechtenVan = e => { voegGerechtToe(uit, e.wat); if (e.apart) voegGerechtToe(uit, e.apart.wat); };
+    uit.week.forEach(d => gerechtenVan(d.eten));
+    Object.values(uit.aanpassingen).forEach(a => { if (a && a.eten) gerechtenVan(a.eten); });
     return uit;
   }
 
@@ -264,6 +266,31 @@
 
   function kopie(waarde) {
     return waarde === undefined ? undefined : JSON.parse(JSON.stringify(waarde));
+  }
+
+  /**
+   * Avondeten kan opgesplitst worden: eten.apart = { wat, kok, voor: [lid-ids] }
+   * voor wie die dag iets anders eet (met eventueel een andere kok).
+   * Geeft een nette kopie van het eten terug; `apart` alleen als het opgesplitst is.
+   */
+  function geldigEten(eten) {
+    const e = eten && typeof eten === 'object' ? eten : {};
+    const uit = { wat: typeof e.wat === 'string' ? e.wat : '', kok: e.kok || null };
+    const a = e.apart;
+    if (a && typeof a === 'object') {
+      uit.apart = {
+        wat: typeof a.wat === 'string' ? a.wat : '',
+        kok: a.kok || null,
+        voor: Array.isArray(a.voor) ? a.voor.filter(x => typeof x === 'string') : []
+      };
+    }
+    return uit;
+  }
+
+  /** Wie die dag kookt: de gewone kok en, bij opgesplitst avondeten, de tweede kok. */
+  function kokkenVan(eten) {
+    const e = geldigEten(eten);
+    return [e.kok].concat(e.apart ? [e.apart.kok] : []).filter(Boolean);
   }
 
   function sorteerOpTijd(lijst) {
@@ -456,6 +483,10 @@
       if (dag.brengen && dag.brengen.wie === id) dag.brengen.wie = null;
       if (dag.halen && dag.halen.wie === id) dag.halen.wie = null;
       if (dag.eten && dag.eten.kok === id) dag.eten.kok = null;
+      if (dag.eten && dag.eten.apart) {
+        if (dag.eten.apart.kok === id) dag.eten.apart.kok = null;
+        dag.eten.apart.voor = (dag.eten.apart.voor || []).filter(x => x !== id);
+      }
       if (dag.werk) delete dag.werk[id];
       ['activiteiten', 'extra'].forEach(k => {
         (dag[k] || []).forEach(a => { a.wie = (a.wie || []).filter(x => x !== id); });
@@ -681,6 +712,13 @@
   }
 
   /** Voegt een gerecht toe (zonder dubbels, hoofdletters maken niet uit). Geeft true als het nieuw was. */
+  /** "Eva eet apart: Salade (kookt: Kris)" */
+  function apartTekst(apart, naam) {
+    const voor = (apart.voor || []).map(naam).filter(n => n && n !== 'niemand' && n !== 'nog niemand');
+    return (voor.length ? voor.join(' en ') : 'Iemand') + ' eet' + (voor.length > 1 ? 'en' : '') + ' apart: ' +
+      (apart.wat || 'nog niet beslist') + (apart.kok ? ' (kookt: ' + naam(apart.kok) + ')' : '');
+  }
+
   function voegGerechtToe(data, naam) {
     naam = String(naam || '').trim().replace(/\s+/g, ' ');
     if (!naam || naam.length > 80) return false;
@@ -735,8 +773,10 @@
           voeg('werk|' + id, naam(id) + ': ' + ({ thuis: 'thuis', kantoor: 'op kantoor', vrij: 'vrij' }[b.werk[id]] || 'niet ingevuld'));
         }
       });
-      if ((a.eten.wat || '') !== (b.eten.wat || '') || a.eten.kok !== b.eten.kok) {
-        voeg('eten', 'Avondeten: ' + (b.eten.wat || 'nog niet beslist') + (b.eten.kok ? ' (kookt: ' + naam(b.eten.kok) + ')' : ''));
+      if ((a.eten.wat || '') !== (b.eten.wat || '') || a.eten.kok !== b.eten.kok ||
+          JSON.stringify(a.eten.apart || null) !== JSON.stringify(b.eten.apart || null)) {
+        voeg('eten', 'Avondeten: ' + (b.eten.wat || 'nog niet beslist') + (b.eten.kok ? ' (kookt: ' + naam(b.eten.kok) + ')' : '') +
+          (b.eten.apart ? '; ' + apartTekst(b.eten.apart, naam) : ''));
       }
       const sleutelAct = x => (x.tijd || '') + ' ' + x.titel + ' ' + (x.wie || []).join(',');
       const oudeActs = a.activiteiten.map(sleutelAct);
@@ -794,6 +834,7 @@
     } else {
       regels.push('Avondeten: nog niet beslist');
     }
+    if (plan.eten.apart) regels.push(apartTekst(plan.eten.apart, naam));
     const titel = datumLang(datum);
     return { titel: titel.charAt(0).toUpperCase() + titel.slice(1), tekst: regels.join('\n') };
   }
@@ -841,7 +882,7 @@
     DAGEN, DAGEN_KORT, MAANDEN, KLEUREN, DAGVELDEN,
     weekdagIndex, datumSleutel, vanSleutel, plusDagen, maandagVan, zelfdeDag,
     datumLang, datumKort, weekNummer,
-    maakId, standaardData, normaliseer, dagPlan,
+    maakId, standaardData, normaliseer, dagPlan, geldigEten, kokkenVan, apartTekst,
     zetVeld, herstelVeld, bewaarActiviteit, verwijderActiviteit, herstelActiviteit,
     ruimOudeAanpassingenOp, lid, verwijderLid, volgendeKleur, zetNamen, leesGezinLink,
     voegGerechtToe, verwijderGerecht, gerechtenLijst, zoekGerecht,
