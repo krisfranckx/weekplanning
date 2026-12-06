@@ -329,3 +329,28 @@ test('todo-herinnering: de dag voor de deadline, eigen en niet-toegewezen', () =
   assert.equal(L.todoMelding(d, woensdag, null).tekst.split('\n').length, 3);
   assert.equal(L.todoMelding(d, L.plusDagen(woensdag, 1), 'ouder1'), null);
 });
+
+test('avondeten opsplitsen: tweede gerecht met eigen kok', () => {
+  const d = L.standaardData();
+  // Standaard niet opgesplitst
+  assert.equal(L.dagPlan(d, woensdag).eten.apart, undefined);
+  L.zetVeld(d, woensdag, 'eten', { wat: 'Pizza', kok: 'ouder1', apart: { wat: 'Salade met geitenkaas', kok: 'ouder2', voor: ['ouder2'] } }, 'dag');
+  const plan = L.dagPlan(d, woensdag);
+  assert.deepEqual(plan.eten.apart, { wat: 'Salade met geitenkaas', kok: 'ouder2', voor: ['ouder2'] });
+  assert.deepEqual(L.kokkenVan(plan.eten), ['ouder1', 'ouder2']);
+  // Volgende week niet: alleen voor die dag
+  assert.equal(L.dagPlan(d, volgendeWoensdag).eten.apart, undefined);
+  // Melding en wijzigingen vermelden het
+  const m = L.ochtendMelding(d, woensdag, { ookZonderSchool: true });
+  assert.match(m.tekst, /Eva eet apart: Salade met geitenkaas \(kookt: Eva\)/);
+  const oud = L.standaardData();
+  const w = L.verschillen(oud, d, woensdag, 1);
+  assert.ok(w.some(x => /Eva eet apart/.test(x.tekst)));
+  // Bewaren en terug inlezen houdt het bij; nieuw gerecht komt in de lijst
+  const terug = L.normaliseer(JSON.parse(JSON.stringify(d)));
+  assert.deepEqual(L.dagPlan(terug, woensdag).eten.apart, plan.eten.apart);
+  assert.ok(terug.gerechten.includes('Salade met geitenkaas'));
+  // Lid verwijderen maakt ook de tweede kok en "voor" leeg
+  L.verwijderLid(d, 'ouder2');
+  assert.deepEqual(L.dagPlan(d, woensdag).eten.apart, { wat: 'Salade met geitenkaas', kok: null, voor: [] });
+});

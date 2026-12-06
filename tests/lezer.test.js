@@ -166,3 +166,11 @@ test('zaterdagmelding met de boodschappen van de meekijker', () => {
   assert.equal(L.boodschappenMelding(d, {}, zaterdag), null);
   assert.match(L.boodschappenMelding(d, lijsten, new Date(2026, 11, 12)).tekst, /ma 14 dec: prei/);
 });
+
+test('opgesplitst avondeten: meekijker ziet het als zij het tweede gerecht kookt', () => {
+  const d = gezin();
+  L.zetVeld(d, woensdag, 'eten', { wat: 'Frietjes', kok: 'ouder1', apart: { wat: 'Soep', kok: 'moeke', voor: ['ouder2'] } }, 'dag');
+  d.lezer = { aan: true, lid: 'moeke', metLid: true };
+  const dag = Z.maakOverzicht(d, { vandaag: woensdag }).dagen['2026-12-02'];
+  assert.deepEqual(dag.eten, { wat: 'Frietjes', kok: 'ouder1', apart: { wat: 'Soep', kok: 'moeke', voor: ['ouder2'] } });
+});

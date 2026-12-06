@@ -129,9 +129,15 @@
       const alleActs = acts.concat(afspraken).sort((x, y) =>
         ((x.heleDag ? '00:00' : '') + (x.tijd || '99:99')).localeCompare((y.heleDag ? '00:00' : '') + (y.tijd || '99:99')));
       if (alleActs.length) { dag.acts = alleActs; alleActs.forEach(a => noteer(a.wie)); }
-      if ((inst.alles.eten || voorLid(inst, plan.eten.kok)) && (plan.eten.wat || plan.eten.kok)) {
+      const ap = plan.eten.apart;
+      const kokken = [plan.eten.kok].concat(ap ? [ap.kok] : []);
+      if ((inst.alles.eten || kokken.some(k => voorLid(inst, k))) && (plan.eten.wat || plan.eten.kok || ap)) {
         dag.eten = { wat: plan.eten.wat || '', kok: plan.eten.kok || null };
         noteer(plan.eten.kok);
+        if (ap) {
+          dag.eten.apart = { wat: ap.wat || '', kok: ap.kok || null, voor: (ap.voor || []).slice() };
+          noteer(ap.kok); noteer(ap.voor);
+        }
       }
       if (Object.keys(dag).length) dagen[s] = dag;
     }
