@@ -864,6 +864,84 @@
     };
   }
 
+  // ----- Meldingen voor de meekijker (bv. Moeke) -----
+  // Werken op het overzicht dat de ouders voor haar klaarzetten (js/lezer.js, tabel lezer_planning),
+  // nooit op de volledige planning.
+
+  /**
+   * Ochtendmelding voor de meekijker: wat er vandaag met haar gedeeld is.
+   * Geeft { titel, tekst } of null (niets gedeeld voor vandaag, of meekijken staat uit).
+   */
+  function meekijkerOchtendMelding(overzicht, datum) {
+    const ov = overzicht;
+    if (!ov || ov.uit || !ov.dagen) return null;
+    const s = datumSleutel(datum);
+    const dag = ov.dagen[s] || {};
+    const naam = id => {
+      if (ov.lid && id === ov.lid) return 'jij';
+      const l = ov.leden && ov.leden[id];
+      return l ? l.naam : 'nog niemand';
+    };
+    const namen = ids => [].concat(ids || []).map(naam).filter(n => n !== 'nog niemand').join(', ');
+    const todos = (ov.todos || []).filter(t => !t.klaar && t.deadline === s);
+    const regels = [];
+    ['brengen', 'halen'].forEach(veld => {
+      const x = dag[veld];
+      if (x) regels.push((veld === 'brengen' ? 'Brengen: ' : 'Ophalen: ') + naam(x.wie) + (x.tijd ? ' (' + x.tijd + ')' : ''));
+    });
+    (dag.acts || []).forEach(a => {
+      const wie = namen(a.wie);
+      regels.push((a.heleDag ? '' : a.tijd ? a.tijd + ' ' : '') + a.titel + (wie ? ' (' + wie + ')' : ''));
+    });
+    if (dag.eten) {
+      const zelf = ov.lid && dag.eten.kok === ov.lid;
+      if (zelf) regels.push('Jij kookt' + (dag.eten.wat ? ': ' + dag.eten.wat : ''));
+      else if (dag.eten.kok || dag.eten.wat) {
+        regels.push('Kookt: ' + (dag.eten.kok ? naam(dag.eten.kok) : 'nog niemand') + (dag.eten.wat ? ' (' + dag.eten.wat + ')' : ''));
+      }
+      if (dag.eten.apart) regels.push(apartTekst(dag.eten.apart, id => (ov.lid && id === ov.lid ? 'jij' : naam(id))));
+    }
+    todos.forEach(t => regels.push('Todo: ' + t.titel + (t.wie ? ' (' + naam(t.wie) + ')' : '')));
+    if (!regels.length) return null; // alleen een vakantie of thuis/kantoor: geen melding
+    if (dag.vakantie) regels.unshift('Geen school: ' + dag.vakantie);
+    const titel = datumLang(datum);
+    return { titel: titel.charAt(0).toUpperCase() + titel.slice(1), tekst: regels.join('\n') };
+  }
+
+  /**
+   * Zaterdag: herinnering voor de meekijker om ingrediënten door te geven voor de dagen waarop ze
+   * de week erna (zondag t/m zaterdag) kookt. Dagen waarvoor ze al iets doorgaf, tellen niet mee.
+   * lijsten = { 'JJJJ-MM-DD': { gerecht, lijst } }. Geeft { titel, tekst } of null.
+   */
+  function kookHerinnering(overzicht, lijsten, vandaag) {
+    const ov = overzicht;
+    if (!ov || ov.uit || !ov.dagen || !ov.lid || weekdagIndex(vandaag) !== 5) return null;
+    const open = [];
+    for (let i = 1; i <= 7; i++) {
+      const d = plusDagen(vandaag, i);
+      const s = datumSleutel(d);
+      const eten = ov.dagen[s] && ov.dagen[s].eten;
+      if (!eten || eten.kok !== ov.lid) continue;
+      const x = lijsten && lijsten[s];
+      if (x && Array.isArray(x.lijst) && x.lijst.length) continue;
+      const wat = eten.wat || (x && x.gerecht) || '';
+      open.push({ d: d, wat: wat });
+    }
+    if (!open.length) return null;
+    const dagTekst = x => datumLang(x.d) + (x.wat ? ' (' + x.wat + ')' : '');
+    const vraag = 'Geef je ingrediënten door in de app, dan kunnen ze dit weekend boodschappen doen.';
+    if (open.length === 1) return { titel: 'Je kookt ' + dagTekst(open[0]), tekst: vraag };
+    return { titel: 'Je kookt ' + open.length + ' keer volgende week', tekst: open.map(dagTekst).join('\n') + '\n' + vraag };
+  }
+
+  /** Zelf gestuurde herinnering van een ouder aan de meekijker. Geeft { titel, tekst } of null (lege tekst). */
+  function eigenBericht(tekst, van) {
+    const schoon = String(tekst || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 300);
+    if (!schoon) return null;
+    const wie = String(van || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return { titel: wie ? 'Bericht van ' + wie : 'Bericht van het gezin', tekst: schoon };
+  }
+
   const Logica = {
     DAGEN, DAGEN_KORT, MAANDEN, KLEUREN, DAGVELDEN,
     weekdagIndex, datumSleutel, vanSleutel, plusDagen, maandagVan, zelfdeDag,
@@ -874,6 +952,7 @@
     voegGerechtToe, verwijderGerecht, gerechtenLijst, zoekGerecht,
     verschillen, voegWijzigingenToe,
     WERKPLEKKEN, zetWerk, herstelWerk, vakantieOp, ochtendMelding, todoMelding, boodschappenMelding,
+    meekijkerOchtendMelding, kookHerinnering, eigenBericht,
     agendaWieVoor, zetAgendaWie, wisAgendaWie, agendaTekstVoor, zetAgendaTekst,
     bewaarTodo, verwijderTodo, zetTodoKlaar, sorteerTodos, todosVoorDag, todoGroepen
   };

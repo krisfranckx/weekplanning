@@ -4,7 +4,7 @@
 
   const L = window.Logica;
   const OPSLAG_SLEUTEL = 'weekplanning.v1';
-  const APP_VERSIE = '31 (6 dec 2026)';
+  const APP_VERSIE = '32 (7 dec 2026)';
   const AGENDA_SLEUTEL = 'weekplanning.agenda';
   const AGENDA_INTERVAL = 15 * 60 * 1000; // agenda hoogstens om de 15 minuten opnieuw ophalen
 
@@ -1044,7 +1044,7 @@
 
   const MELDING_SLEUTEL = 'weekplanning.meldingen';
   const MELDINGEN_UITLEG = 'https://github.com/krisfranckx/weekplanning/blob/main/MELDINGEN.md';
-  const MELDING_STANDAARD = { aan: false, lid: '', ochtend: true, ochtendTijd: '07:00', zonderSchool: false, todos: true, todoTijd: '19:00' };
+  const MELDING_STANDAARD = { aan: false, lid: '', ochtend: true, ochtendTijd: '07:00', zonderSchool: false, todos: true, todoTijd: '19:00', kook: true };
 
   function meldingInstellingen() {
     try { return Object.assign({}, MELDING_STANDAARD, JSON.parse(localStorage.getItem(MELDING_SLEUTEL)) || {}); } catch (e) { return Object.assign({}, MELDING_STANDAARD); }
@@ -1068,6 +1068,7 @@
         : 'Deze browser kan geen pushmeldingen ontvangen.') + '</p>';
       return html + '</section>';
     }
+    if (isLezer()) return html + lezerMeldingHtml(m, st) + '</section>';
     const gekozenLid = L.lid(staat.data, m.lid) ? m.lid : '';
     html += '<p class="uitleg">Meldingen gelden voor dit toestel. Je partner zet ze op de eigen gsm apart aan, met eigen tijden.</p>' +
       '<label class="veld">Ik ben' + persoonKeuze('lid', gekozenLid, 'Kies wie je bent').replace('<select ', '<select data-melding="lid" ') + '</label>' +
@@ -1079,6 +1080,26 @@
       '<div class="melding-sub"><label>om <input type="time" data-melding="todoTijd" value="' + e(m.todoTijd) + '"></label>' +
       '<span class="klein-grijs">' + (gekozenLid ? 'jouw todo\'s en die van niemand in het bijzonder' : 'alle todo\'s') + '</span></div>' +
       (st.fout ? '<p class="foutmelding">' + e(st.fout) + '</p>' : '');
+    html += meldingKnoppenHtml(m, st);
+    html += '<p class="uitleg">Eenmalig in Supabase instellen: zie <a href="' + MELDINGEN_UITLEG + '" target="_blank" rel="noopener">MELDINGEN.md</a>.</p>';
+    return html + '</section>';
+  }
+
+  /** Bij de meekijker (bv. Moeke): alleen meldingen over wat met haar gedeeld is. */
+  function lezerMeldingHtml(m, st) {
+    const ov = staat.lezer && staat.lezer.overzicht;
+    const kookt = !!(ov && ov.lid);
+    return '<p class="uitleg">Krijg een melding op deze gsm, ook als de app dicht is. Het gezin kan je zo ook af en toe zelf een herinnering sturen.</p>' +
+      '<label class="vinkje"><input type="checkbox" data-melding="ochtend"' + (m.ochtend ? ' checked' : '') + '> Elke ochtend je dag: alleen als er die dag iets voor jou staat</label>' +
+      '<div class="melding-sub"><label>om <input type="time" data-melding="ochtendTijd" value="' + e(m.ochtendTijd) + '"></label></div>' +
+      (kookt ? '<label class="vinkje"><input type="checkbox" data-melding="kook"' + (m.kook ? ' checked' : '') + '> Op zaterdag een herinnering om je ingrediënten door te geven als je de week erna kookt</label>' +
+        '<p class="uitleg melding-sub">Die komt op hetzelfde uur, alleen voor de dagen waarvoor je nog niets doorgaf.</p>' : '') +
+      (st.fout ? '<p class="foutmelding">' + e(st.fout) + '</p>' : '') +
+      meldingKnoppenHtml(m, st);
+  }
+
+  function meldingKnoppenHtml(m, st) {
+    let html = '';
     if (m.aan && Notification.permission === 'granted') {
       html += '<p class="deel-status" data-soort="ok">Meldingen staan aan op dit toestel</p>' +
         '<div class="knoppen"><button class="knop secundair" data-actie="melding-test"' + (st.bezig ? ' disabled' : '') + '>' + (st.bezig ? 'Even geduld…' : 'Testmelding sturen') + '</button></div>' +
@@ -1088,8 +1109,7 @@
     } else {
       html += '<div class="knoppen"><button class="knop" data-actie="melding-aan"' + (st.bezig ? ' disabled' : '') + '>' + ic('bel') + (st.bezig ? 'Even geduld…' : 'Meldingen aanzetten') + '</button></div>';
     }
-    html += '<p class="uitleg">Eenmalig in Supabase instellen: zie <a href="' + MELDINGEN_UITLEG + '" target="_blank" rel="noopener">MELDINGEN.md</a>.</p>';
-    return html + '</section>';
+    return html;
   }
 
   function vanB64url(tekst) {
@@ -1106,6 +1126,8 @@
     const basis = { project_url: c.url, apikey: c.sleutel };
     let publiek = await window.Sync.rpc('push_sleutel', basis);
     if (publiek) return publiek;
+    // De meekijker maakt geen sleutels: dat doet de eerste ouder die meldingen aanzet.
+    if (isLezer()) throw new Error('Meldingen zijn nog niet ingesteld door het gezin. Vraag hen eerst hun eigen meldingen aan te zetten.');
     const paar = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     const nieuw = naarB64url(await crypto.subtle.exportKey('raw', paar.publicKey));
     const prive = await crypto.subtle.exportKey('jwk', paar.privateKey);
@@ -1130,8 +1152,8 @@
     const m = meldingInstellingen();
     await window.Sync.rpc('bewaar_push', {
       abonnement: sub.toJSON(),
-      instellingen: { lid: L.lid(staat.data, m.lid) ? m.lid : '', ochtend: m.ochtend, ochtendTijd: m.ochtendTijd,
-        zonderSchool: m.zonderSchool, todos: m.todos, todoTijd: m.todoTijd }
+      instellingen: { lid: !isLezer() && L.lid(staat.data, m.lid) ? m.lid : '', ochtend: m.ochtend, ochtendTijd: m.ochtendTijd,
+        zonderSchool: m.zonderSchool, todos: m.todos, todoTijd: m.todoTijd, kook: m.kook }
     });
   }
 
@@ -1306,7 +1328,7 @@
   const LZ = window.Lezer;
   const LEZER_SLEUTEL = 'weekplanning.lezer';
   const LEZER_VERSTUURD = 'weekplanning.lezer.verstuurd';
-  const LEZER_ACTIES = ['naar-vandaag', 'open-dag', 'deel-uit', 'voorbeeld-uit', 'geen-lezer', 'ingredienten'];
+  const LEZER_ACTIES = ['naar-vandaag', 'open-dag', 'deel-uit', 'voorbeeld-uit', 'geen-lezer', 'ingredienten', 'melding-aan', 'melding-uit', 'melding-test'];
   const INGR_SLEUTEL = 'weekplanning.ingredienten';
 
   function leesIngredienten() {
@@ -1574,6 +1596,8 @@
       (st.fout ? '<p class="foutmelding">' + e(st.fout) + '</p>' : '') +
       '<div class="knoppen"><button class="knop secundair" data-actie="voorbeeld-aan">' + ic('oog') + 'Bekijk zoals ' + naam + '</button></div>';
 
+    html += lezerBerichtHtml();
+
     html += '<p class="veld-label">Account van ' + naam + '</p>';
     if (!staat.lezers) laadLezers();
     const lz = staat.lezers || { bezig: true, lijst: [] };
@@ -1590,6 +1614,42 @@
       '<p class="uitleg">' + naam + ' opent de link, kiest <strong>Account aanmaken</strong> met dat e-mailadres en een eigen wachtwoord. ' +
       'Haar account kan alleen dit overzicht lezen: de rest van de planning blijft voor haar afgeschermd in Supabase.</p>';
     return html + '</section>';
+  }
+
+  /** Ouders: zelf een herinnering als melding naar de meekijker sturen. */
+  function lezerBerichtHtml() {
+    const naam = e(lezerNaam());
+    const st = staat.lezerBericht || {};
+    const ouders = staat.data.leden.filter(l => l.rol === 'ouder');
+    const mijn = meldingInstellingen().lid;
+    const van = st.van || (ouders.some(l => l.id === mijn) ? mijn : '');
+    return '<p class="veld-label">Herinnering sturen naar ' + naam + '</p>' +
+      '<form id="lezer-bericht" class="lezer-bericht">' +
+      '<textarea name="tekst" rows="2" maxlength="300" required placeholder="bv. Niet vergeten: Louis heeft morgen turnen, zak staat in de gang" aria-label="Herinnering">' + e(st.tekst || '') + '</textarea>' +
+      '<label class="veld">Van<select name="van">' + ouders.map(l => '<option value="' + e(l.id) + '"' + (l.id === van ? ' selected' : '') + '>' + e(l.naam) + '</option>').join('') +
+      '<option value=""' + (ouders.some(l => l.id === van) ? '' : ' selected') + '>Het gezin</option></select></label>' +
+      (st.fout ? '<p class="foutmelding">' + e(st.fout) + '</p>' : '') +
+      '<div class="knoppen"><button class="knop secundair" type="submit"' + (st.bezig ? ' disabled' : '') + '>' + ic('bel') + (st.bezig ? 'Even geduld…' : 'Als melding sturen') + '</button></div>' +
+      '</form>' +
+      '<p class="uitleg">' + naam + ' krijgt dit meteen als melding op haar gsm, als ze daar de meldingen aanzette (Account > Meldingen).</p>';
+  }
+
+  async function stuurLezerBericht(form) {
+    const f = new FormData(form);
+    const tekst = String(f.get('tekst') || '').trim();
+    const vanId = String(f.get('van') || '');
+    if (!tekst) return;
+    const lid = vanId && L.lid(staat.data, vanId);
+    staat.lezerBericht = { bezig: true, tekst: tekst, van: vanId };
+    teken();
+    try {
+      await window.Sync.functie('meldingen', { soort: 'bericht', tekst: tekst, van: lid ? lid.naam : '' });
+      staat.lezerBericht = { van: vanId };
+      meld('Verstuurd naar ' + lezerNaam());
+    } catch (fout) {
+      staat.lezerBericht = { tekst: tekst, van: vanId, fout: (fout && fout.message) || 'Er ging iets mis' };
+    }
+    if (staat.scherm === 'gezin') teken();
   }
 
   // ----- Bij de meekijker: dashboard (alleen lezen) -----
@@ -1786,6 +1846,7 @@
       (S.gebruiker() ? '<p>Ingelogd als <strong>' + e(S.gebruiker().email) + '</strong></p>' : '') +
       '<p class="deel-status" data-soort="' + e(st.soort) + '">' + e(st.tekst) + '</p>' +
       '<button class="link" data-actie="deel-uit">Uitloggen</button></section>' +
+      (S.gebruiker() ? meldingKaartHtml() : '') +
       '<p class="uitleg midden-tekst">Versie ' + APP_VERSIE + '</p>';
   }
 
@@ -2309,6 +2370,10 @@
       lezerToevoegen(ev.target);
       return;
     }
+    if (ev.target.id === 'lezer-bericht') {
+      stuurLezerBericht(ev.target);
+      return;
+    }
     if (ev.target.id === 'agenda-link') {
       koppelAgenda(ev.target);
       return;
@@ -2325,6 +2390,13 @@
     }
     const knop = ev.submitter;
     deelFormulier(ev.target, knop ? knop.value : '');
+  });
+
+  // Getypte herinnering bewaren, zodat ze niet verdwijnt als het scherm opnieuw getekend wordt.
+  inhoud.addEventListener('input', ev => {
+    if (ev.target.name === 'tekst' && ev.target.closest('#lezer-bericht')) {
+      staat.lezerBericht = Object.assign({}, staat.lezerBericht, { tekst: ev.target.value });
+    }
   });
 
   inhoud.addEventListener('change', ev => {
