@@ -47,6 +47,10 @@ Op iPhone werkt dit alleen in de app op je **beginscherm** (iOS 16.4 of nieuwer)
 
 Je partner doet stap 3 op de eigen gsm. Een tijd wijzigen kan altijd; dat wordt meteen bewaard.
 
+Moeke (de meekijker) kan ook meldingen aanzetten, in haar app bij **Account** > **Meldingen**: haar dag
+op de ochtend en een zaterdagherinnering om ingrediënten door te geven. Jullie kunnen haar ook zelf een
+herinnering sturen. Zie [MEEKIJKEN.md](MEEKIJKEN.md#meldingen-voor-moeke).
+
 ## Goed om te weten
 
 - De meldingen komen hoogstens 5 minuten na het gekozen uur. Elke melding komt maximaal één

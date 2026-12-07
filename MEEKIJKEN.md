@@ -51,6 +51,27 @@ Op **zaterdagochtend** krijgen jullie ook een pushmelding *Boodschappen voor Moe
 voor zondag tot en met de zaterdag erna. Die komt op het uur van jullie ochtendmelding, op elk toestel
 waar meldingen aan staan (zie [MELDINGEN.md](MELDINGEN.md)).
 
+## Meldingen voor Moeke
+
+Moeke kan op haar eigen gsm meldingen aanzetten, in haar app bij **Account** > **Meldingen**
+(op iPhone alleen in de app op haar beginscherm, iOS 16.4 of nieuwer). Ze krijgt alleen meldingen
+over wat jullie met haar delen:
+
+- **Elke ochtend haar dag**: wie brengt en ophaalt, activiteiten, todo's met deadline vandaag en wie
+  kookt. Alleen op dagen waarop er iets voor haar staat. Ze kiest zelf het uur (standaard 7:00).
+- **Zaterdagochtend, vóór de week waarin ze kookt**: een herinnering om haar ingrediënten door te geven,
+  op hetzelfde uur. Alleen voor kookdagen (zondag tot en met de zaterdag erna) waarvoor ze nog niets
+  doorgaf; heeft ze alles al ingevuld, dan komt er niets.
+- **Herinneringen die jullie zelf sturen**: bij **Gezin** > **Meekijken** > *Herinnering sturen naar Moeke*
+  typ je een korte boodschap (max. 300 tekens) en tik je **Als melding sturen**. Ze krijgt die meteen,
+  als *Bericht van Kris* (of Eva, of *het gezin*). Het bericht wordt nergens bewaard.
+
+Eerst moet minstens één ouder de eigen meldingen aangezet hebben (dan bestaan de sleutels in Supabase),
+en moeten `supabase/opzet.sql` (versie 32) en de functie `meldingen` opnieuw in Supabase geplakt zijn.
+
+Let op: jullie zaterdagmelding *Boodschappen voor Moeke* komt op het uur van jullie eigen ochtendmelding.
+Geeft Moeke haar ingrediënten pas daarna door, dan staan ze niet in die melding, wel op **Vandaag**.
+
 Dit is het enige wat Moeke kan invullen. Supabase laat het alleen toe voor een dag waarop zij volgens
 jullie planning kookt (functie `bewaar_ingredienten`); rechtstreeks in een tabel schrijven kan ze niet.
 
@@ -59,4 +80,4 @@ jullie planning kookt (functie `bewaar_ingredienten`); rechtstreeks in een tabel
 - Het overzicht wordt bijgewerkt wanneer een ouder iets wijzigt of de app opent. Opent niemand de app
   een tijd, dan blijft haar overzicht staan zoals het was (onderaan staat wanneer het bijgewerkt is).
 - Afgevinkte todo's blijven twee weken zichtbaar bij *Gedaan*, zodat ze kan opvolgen wat klaar is.
-- Pushmeldingen en Siri werken alleen voor ouders.
+- Siri werkt alleen voor ouders. Pushmeldingen krijgt Moeke alleen over wat met haar gedeeld is (zie hierboven).

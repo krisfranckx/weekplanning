@@ -689,3 +689,4 @@ textarea { resize: vertical; line-height: 1.45; font-family: inherit; }
 .eten-deel.getint .eten-kok { color: var(--tekst); opacity: .75; }
 .vinkje.opsplitsen { margin-top: 16px; font-size: .9rem; color: var(--tekst); }
 .apart-deel { margin-top: 4px; padding: 4px 12px 12px; border-left: 3px solid var(--accent-rand); }
+.lezer-bericht textarea { width: 100%; }

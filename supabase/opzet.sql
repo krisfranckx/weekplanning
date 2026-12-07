@@ -391,6 +391,12 @@ create table if not exists public.push_abonnementen (
 alter table public.push_abonnementen enable row level security;
 -- Sinds versie 29: zaterdagmelding met de boodschappen van de meekijker.
 alter table public.push_abonnementen add column if not exists laatst_boodschap text;
+-- Sinds versie 32: ook de meekijker (bv. Moeke) kan meldingen krijgen. rol 'lezer' krijgt alleen
+-- meldingen uit haar eigen overzicht (lezer_planning): haar dag, de zaterdagherinnering om
+-- ingrediënten door te geven (kook) en herinneringen die de ouders zelf sturen.
+alter table public.push_abonnementen add column if not exists rol text not null default 'ouder';
+alter table public.push_abonnementen add column if not exists kook boolean not null default true;
+alter table public.push_abonnementen add column if not exists laatst_kook text;
 
 revoke all on public.push_sleutels, public.push_abonnementen from anon, authenticated;
 grant all on public.push_sleutels, public.push_abonnementen to service_role;
@@ -410,6 +416,11 @@ declare
   uit text;
 begin
   if not public.is_toegelaten() then
+    -- De meekijker mag de publieke sleutel lezen (om zich in te schrijven), niets aanmaken of wijzigen.
+    if public.is_lezer() then
+      select publiek into uit from public.push_sleutels where id = 1;
+      return uit;
+    end if;
     raise exception 'Geen toegang' using errcode = '42501';
   end if;
   if nieuw_publiek is not null and nieuw_prive is not null then
@@ -437,8 +448,9 @@ declare
   mijn_email text := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
   tijd_ochtend text := coalesce(nullif(instellingen ->> 'ochtendTijd', ''), '07:00');
   tijd_todo text := coalesce(nullif(instellingen ->> 'todoTijd', ''), '19:00');
+  mijn_rol text := case when public.is_toegelaten() then 'ouder' when public.is_lezer() then 'lezer' end;
 begin
-  if not public.is_toegelaten() then
+  if mijn_rol is null then
     raise exception 'Geen toegang' using errcode = '42501';
   end if;
   if coalesce(abonnement ->> 'endpoint', '') !~* '^https://' then
@@ -447,19 +459,22 @@ begin
   if tijd_ochtend !~ '^\d{2}:\d{2}$' then tijd_ochtend := '07:00'; end if;
   if tijd_todo !~ '^\d{2}:\d{2}$' then tijd_todo := '19:00'; end if;
   insert into public.push_abonnementen as a (endpoint, email, p256dh, auth, lid_id, ochtend, ochtend_tijd,
-    zonder_school, todos, todo_tijd)
+    zonder_school, todos, todo_tijd, rol, kook)
   values (
     abonnement ->> 'endpoint', mijn_email,
     abonnement -> 'keys' ->> 'p256dh', abonnement -> 'keys' ->> 'auth',
-    nullif(instellingen ->> 'lid', ''),
+    case when mijn_rol = 'ouder' then nullif(instellingen ->> 'lid', '') end,
     coalesce((instellingen ->> 'ochtend')::boolean, true), tijd_ochtend,
     coalesce((instellingen ->> 'zonderSchool')::boolean, false),
-    coalesce((instellingen ->> 'todos')::boolean, true), tijd_todo)
+    mijn_rol = 'ouder' and coalesce((instellingen ->> 'todos')::boolean, true), tijd_todo,
+    mijn_rol, coalesce((instellingen ->> 'kook')::boolean, true))
   on conflict (endpoint) do update set
     email = excluded.email, p256dh = excluded.p256dh, auth = excluded.auth, lid_id = excluded.lid_id,
     ochtend = excluded.ochtend, zonder_school = excluded.zonder_school, todos = excluded.todos,
+    rol = excluded.rol, kook = excluded.kook,
     -- Later tijdstip gekozen dan vandaag al gestuurd? Dan mag het vandaag nog eens.
     laatst_ochtend = case when excluded.ochtend_tijd <> a.ochtend_tijd then null else a.laatst_ochtend end,
+    laatst_kook = case when excluded.ochtend_tijd <> a.ochtend_tijd then null else a.laatst_kook end,
     laatst_todo = case when excluded.todo_tijd <> a.todo_tijd then null else a.laatst_todo end,
     ochtend_tijd = excluded.ochtend_tijd, todo_tijd = excluded.todo_tijd,
     bijgewerkt = now();
@@ -475,10 +490,15 @@ security definer
 set search_path = public, extensions
 as $$
 begin
-  if not public.is_toegelaten() then
+  if public.is_toegelaten() then
+    delete from public.push_abonnementen a where a.endpoint = wis_push.endpoint;
+  elsif public.is_lezer() then
+    -- De meekijker kan alleen haar eigen toestel uitschrijven.
+    delete from public.push_abonnementen a where a.endpoint = wis_push.endpoint
+      and a.email = lower(trim(coalesce(auth.jwt() ->> 'email', '')));
+  else
     raise exception 'Geen toegang' using errcode = '42501';
   end if;
-  delete from public.push_abonnementen a where a.endpoint = wis_push.endpoint;
 end;
 $$;
 
@@ -719,3 +739,8 @@ begin
     alter publication supabase_realtime add table public.ingredienten;
   end if;
 end $$;
+
+-- 12. Leesrechten voor de Edge Function "meldingen" (sinds versie 32)
+-- Ze stuurt ook de meekijker meldingen uit haar overzicht, en controleert of wie een eigen
+-- herinnering stuurt een ouder is. Nieuwere Supabase-projecten geven die rechten niet automatisch.
+grant select on public.lezer_planning, public.ingredienten, public.toegelaten to service_role;

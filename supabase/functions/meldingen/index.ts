@@ -5,6 +5,9 @@
  *   Ze kijkt per toestel of het tijd is voor de ochtendmelding of de todo-herinnering
  *   en stuurt die via Web Push. Elke melding gaat hoogstens één keer per dag.
  * - De app kan ook een testmelding vragen (knop bij Gezin > Meldingen).
+ * - De meekijker (bv. Moeke) krijgt alleen meldingen uit haar eigen overzicht (tabel lezer_planning):
+ *   haar dag, op zaterdag een herinnering om ingrediënten door te geven, en berichten die een ouder
+ *   zelf stuurt (knop bij Gezin > Meekijken).
  *
  * Plak dit hele bestand (het bevat alles, ook een kopie van js/logica.js) in Supabase > Edge Functions > Deploy a new function > Via editor,
  * met als naam "meldingen". Uitleg: MELDINGEN.md.
@@ -878,6 +881,84 @@
     };
   }
 
+  // ----- Meldingen voor de meekijker (bv. Moeke) -----
+  // Werken op het overzicht dat de ouders voor haar klaarzetten (js/lezer.js, tabel lezer_planning),
+  // nooit op de volledige planning.
+
+  /**
+   * Ochtendmelding voor de meekijker: wat er vandaag met haar gedeeld is.
+   * Geeft { titel, tekst } of null (niets gedeeld voor vandaag, of meekijken staat uit).
+   */
+  function meekijkerOchtendMelding(overzicht, datum) {
+    const ov = overzicht;
+    if (!ov || ov.uit || !ov.dagen) return null;
+    const s = datumSleutel(datum);
+    const dag = ov.dagen[s] || {};
+    const naam = id => {
+      if (ov.lid && id === ov.lid) return 'jij';
+      const l = ov.leden && ov.leden[id];
+      return l ? l.naam : 'nog niemand';
+    };
+    const namen = ids => [].concat(ids || []).map(naam).filter(n => n !== 'nog niemand').join(', ');
+    const todos = (ov.todos || []).filter(t => !t.klaar && t.deadline === s);
+    const regels = [];
+    ['brengen', 'halen'].forEach(veld => {
+      const x = dag[veld];
+      if (x) regels.push((veld === 'brengen' ? 'Brengen: ' : 'Ophalen: ') + naam(x.wie) + (x.tijd ? ' (' + x.tijd + ')' : ''));
+    });
+    (dag.acts || []).forEach(a => {
+      const wie = namen(a.wie);
+      regels.push((a.heleDag ? '' : a.tijd ? a.tijd + ' ' : '') + a.titel + (wie ? ' (' + wie + ')' : ''));
+    });
+    if (dag.eten) {
+      const zelf = ov.lid && dag.eten.kok === ov.lid;
+      if (zelf) regels.push('Jij kookt' + (dag.eten.wat ? ': ' + dag.eten.wat : ''));
+      else if (dag.eten.kok || dag.eten.wat) {
+        regels.push('Kookt: ' + (dag.eten.kok ? naam(dag.eten.kok) : 'nog niemand') + (dag.eten.wat ? ' (' + dag.eten.wat + ')' : ''));
+      }
+      if (dag.eten.apart) regels.push(apartTekst(dag.eten.apart, id => (ov.lid && id === ov.lid ? 'jij' : naam(id))));
+    }
+    todos.forEach(t => regels.push('Todo: ' + t.titel + (t.wie ? ' (' + naam(t.wie) + ')' : '')));
+    if (!regels.length) return null; // alleen een vakantie of thuis/kantoor: geen melding
+    if (dag.vakantie) regels.unshift('Geen school: ' + dag.vakantie);
+    const titel = datumLang(datum);
+    return { titel: titel.charAt(0).toUpperCase() + titel.slice(1), tekst: regels.join('\n') };
+  }
+
+  /**
+   * Zaterdag: herinnering voor de meekijker om ingrediënten door te geven voor de dagen waarop ze
+   * de week erna (zondag t/m zaterdag) kookt. Dagen waarvoor ze al iets doorgaf, tellen niet mee.
+   * lijsten = { 'JJJJ-MM-DD': { gerecht, lijst } }. Geeft { titel, tekst } of null.
+   */
+  function kookHerinnering(overzicht, lijsten, vandaag) {
+    const ov = overzicht;
+    if (!ov || ov.uit || !ov.dagen || !ov.lid || weekdagIndex(vandaag) !== 5) return null;
+    const open = [];
+    for (let i = 1; i <= 7; i++) {
+      const d = plusDagen(vandaag, i);
+      const s = datumSleutel(d);
+      const eten = ov.dagen[s] && ov.dagen[s].eten;
+      if (!eten || eten.kok !== ov.lid) continue;
+      const x = lijsten && lijsten[s];
+      if (x && Array.isArray(x.lijst) && x.lijst.length) continue;
+      const wat = eten.wat || (x && x.gerecht) || '';
+      open.push({ d: d, wat: wat });
+    }
+    if (!open.length) return null;
+    const dagTekst = x => datumLang(x.d) + (x.wat ? ' (' + x.wat + ')' : '');
+    const vraag = 'Geef je ingrediënten door in de app, dan kunnen ze dit weekend boodschappen doen.';
+    if (open.length === 1) return { titel: 'Je kookt ' + dagTekst(open[0]), tekst: vraag };
+    return { titel: 'Je kookt ' + open.length + ' keer volgende week', tekst: open.map(dagTekst).join('\n') + '\n' + vraag };
+  }
+
+  /** Zelf gestuurde herinnering van een ouder aan de meekijker. Geeft { titel, tekst } of null (lege tekst). */
+  function eigenBericht(tekst, van) {
+    const schoon = String(tekst || '').replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 300);
+    if (!schoon) return null;
+    const wie = String(van || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return { titel: wie ? 'Bericht van ' + wie : 'Bericht van het gezin', tekst: schoon };
+  }
+
   const Logica = {
     DAGEN, DAGEN_KORT, MAANDEN, KLEUREN, DAGVELDEN,
     weekdagIndex, datumSleutel, vanSleutel, plusDagen, maandagVan, zelfdeDag,
@@ -888,6 +969,7 @@
     voegGerechtToe, verwijderGerecht, gerechtenLijst, zoekGerecht,
     verschillen, voegWijzigingenToe,
     WERKPLEKKEN, zetWerk, herstelWerk, vakantieOp, ochtendMelding, todoMelding, boodschappenMelding,
+    meekijkerOchtendMelding, kookHerinnering, eigenBericht,
     agendaWieVoor, zetAgendaWie, wisAgendaWie, agendaTekstVoor, zetAgendaTekst,
     bewaarTodo, verwijderTodo, zetTodoKlaar, sorteerTodos, todosVoorDag, todoGroepen
   };
@@ -1031,9 +1113,22 @@ export function isTijd(nu, tijd, laatst) {
   return nu.minuut >= m && nu.minuut < m + MARGE_MINUTEN;
 }
 
-/** Welke meldingen moeten nu naar dit toestel? [{ soort, bericht|null }] */
-export function teSturen(L, data, ab, nu, ingredienten) {
+/**
+ * Welke meldingen moeten nu naar dit toestel? [{ soort, bericht|null }]
+ * data = volledige planning (ouders), overzicht = wat de meekijker ziet (lezer_planning).
+ */
+export function teSturen(L, data, ab, nu, ingredienten, overzicht) {
   const uit = [];
+  if (ab.rol === 'lezer') {
+    // De meekijker: nooit iets uit de volledige planning, alleen uit haar overzicht.
+    if (L.weekdagIndex(nu.datum) === 5 && ab.kook && isTijd(nu, ab.ochtend_tijd, ab.laatst_kook)) {
+      uit.push({ soort: 'kook', bericht: L.kookHerinnering(overzicht, ingredienten || {}, nu.datum) });
+    }
+    if (ab.ochtend && isTijd(nu, ab.ochtend_tijd, ab.laatst_ochtend)) {
+      uit.push({ soort: 'ochtend', bericht: L.meekijkerOchtendMelding(overzicht, nu.datum) });
+    }
+    return uit;
+  }
   // Zaterdag, op het uur van de ochtendmelding: boodschappen die de meekijker (Moeke) doorgaf.
   if (L.weekdagIndex(nu.datum) === 5 && isTijd(nu, ab.ochtend_tijd, ab.laatst_boodschap)) {
     uit.push({ soort: 'boodschap', bericht: L.boodschappenMelding(data, ingredienten || {}, nu.datum) });
@@ -1063,6 +1158,17 @@ async function planning(L) {
   return L.normaliseer(rij ? rij.data : null);
 }
 
+/** Het overzicht voor de meekijker (null als er geen is). */
+async function lezerOverzicht() {
+  try {
+    const rij = (await db('lezer_planning?id=eq.1&select=data'))[0];
+    return rij ? rij.data : null;
+  } catch (fout) {
+    console.warn('Overzicht van de meekijker niet gelezen', fout);
+    return null;
+  }
+}
+
 /** Ingrediëntenlijsten van de meekijker vanaf `vanaf` ({} als de tabel er (nog) niet is). */
 async function boodschappen(vanaf) {
   try {
@@ -1082,9 +1188,10 @@ async function tik(L, sleutels) {
   const nu = nuInBelgie();
   const data = await planning(L);
   const ingredienten = L.weekdagIndex(nu.datum) === 5 ? await boodschappen(nu.sleutel) : {};
+  const overzicht = abonnementen.some(ab => ab.rol === 'lezer') ? await lezerOverzicht() : null;
   let verstuurd = 0;
   for (const ab of abonnementen) {
-    const lijst = teSturen(L, data, ab, nu, ingredienten);
+    const lijst = teSturen(L, data, ab, nu, ingredienten, overzicht);
     if (!lijst.length) continue;
     const gezien = {};
     let weg = false;
@@ -1107,24 +1214,59 @@ async function tik(L, sleutels) {
   return { verstuurd };
 }
 
-/** Testmelding van een ingelogde gebruiker naar het eigen toestel. */
-async function test(L, sleutels, req, endpoint) {
+/** E-mailadres van wie de app aanroept (null = niet ingelogd). */
+async function ingelogd(req) {
   const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const wie = await fetch(DB_URL + '/auth/v1/user', { headers: { apikey: DB_SLEUTEL, Authorization: 'Bearer ' + token } });
-  if (!wie.ok) return json({ fout: 'Log opnieuw in.' }, 401);
-  const email = String((await wie.json()).email || '').trim().toLowerCase();
+  if (!wie.ok) return null;
+  return String((await wie.json()).email || '').trim().toLowerCase() || null;
+}
+
+/** Testmelding van een ingelogde gebruiker naar het eigen toestel. */
+async function test(L, sleutels, req, endpoint) {
+  const email = await ingelogd(req);
+  if (!email) return json({ fout: 'Log opnieuw in.' }, 401);
   const ab = (await db('push_abonnementen?select=*&email=eq.' + encodeURIComponent(email) +
     '&endpoint=eq.' + encodeURIComponent(endpoint || '')))[0];
   if (!ab) return json({ fout: 'Dit toestel staat niet ingeschreven. Zet de meldingen opnieuw aan.' }, 404);
   const nu = nuInBelgie();
-  const data = await planning(L);
-  const bericht = L.ochtendMelding(data, nu.datum, { ookZonderSchool: true });
+  let bericht;
+  if (ab.rol === 'lezer') {
+    bericht = L.meekijkerOchtendMelding(await lezerOverzicht(), nu.datum) ||
+      { titel: 'Meldingen werken', tekst: 'Vandaag is er niets met je gedeeld. Zodra er iets is, krijg je hier je dag.' };
+  } else {
+    bericht = L.ochtendMelding(await planning(L), nu.datum, { ookZonderSchool: true });
+  }
   const status = await stuurPush(ab, Object.assign({ tag: 'test', url: APP_URL }, bericht, { titel: 'Test: ' + bericht.titel }), sleutels);
   if (status === 404 || status === 410) {
     await db('push_abonnementen?endpoint=eq.' + encodeURIComponent(ab.endpoint), { methode: 'DELETE' });
     return json({ fout: 'Dit toestel is niet meer ingeschreven. Zet de meldingen opnieuw aan.' }, 410);
   }
   return status < 300 ? json({ ok: true }) : json({ fout: 'De pushdienst gaf foutcode ' + status + '.' }, 502);
+}
+
+/** Een ouder stuurt de meekijker zelf een herinnering. Gaat naar elk toestel van de meekijker. */
+async function bericht(L, sleutels, req, body) {
+  const email = await ingelogd(req);
+  if (!email) return json({ fout: 'Log opnieuw in.' }, 401);
+  const ouder = await db('toegelaten?select=email&rol=eq.ouder&email=eq.' + encodeURIComponent(email));
+  if (!ouder.length) return json({ fout: 'Alleen ouders kunnen een herinnering sturen.' }, 403);
+  const inhoud = L.eigenBericht(body.tekst, body.van);
+  if (!inhoud) return json({ fout: 'Typ eerst wat je wil sturen.' }, 400);
+  const toestellen = await db('push_abonnementen?select=*&rol=eq.lezer');
+  if (!toestellen.length) return json({ fout: 'De meekijker heeft nog geen meldingen aangezet in haar app.' }, 404);
+  let verstuurd = 0;
+  for (const ab of toestellen) {
+    try {
+      const status = await stuurPush(ab, Object.assign({ tag: 'bericht-' + Date.now(), url: APP_URL }, inhoud), sleutels);
+      if (status === 404 || status === 410) await db('push_abonnementen?endpoint=eq.' + encodeURIComponent(ab.endpoint), { methode: 'DELETE' });
+      else if (status < 300) verstuurd++;
+      else console.warn('Pushdienst gaf', status, 'voor', ab.email);
+    } catch (fout) {
+      console.warn('Sturen mislukt', fout);
+    }
+  }
+  return verstuurd ? json({ ok: true, verstuurd }) : json({ fout: 'Niet aangekomen. Vraag de meekijker de meldingen opnieuw aan te zetten.' }, 502);
 }
 
 export async function verwerk(req) {
@@ -1135,6 +1277,7 @@ export async function verwerk(req) {
     const sleutels = (await db('push_sleutels?id=eq.1&select=publiek,prive,geheim'))[0];
     if (!sleutels) return json({ fout: 'Nog geen meldingssleutels. Zet de meldingen eerst aan in de app.' }, 400);
     if (body.soort === 'test') return await test(L, sleutels, req, body.endpoint);
+    if (body.soort === 'bericht') return await bericht(L, sleutels, req, body);
     if (body.soort === 'tik' && body.geheim && body.geheim === sleutels.geheim) return json(await tik(L, sleutels));
     return json({ fout: 'Onbekende aanvraag' }, 400);
   } catch (fout) {

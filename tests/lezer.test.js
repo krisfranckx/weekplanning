@@ -174,3 +174,61 @@ test('opgesplitst avondeten: meekijker ziet het als zij het tweede gerecht kookt
   const dag = Z.maakOverzicht(d, { vandaag: woensdag }).dagen['2026-12-02'];
   assert.deepEqual(dag.eten, { wat: 'Frietjes', kok: 'ouder1', apart: { wat: 'Soep', kok: 'moeke', voor: ['ouder2'] } });
 });
+
+// ---------- Meldingen voor de meekijker (v32) ----------
+
+function moekeOverzicht() {
+  const d = gezin();
+  const maandag = new Date(2026, 11, 7);
+  L.zetVeld(d, maandag, 'eten', { wat: 'Lasagne', kok: 'moeke' }, 'dag');
+  L.zetVeld(d, new Date(2026, 11, 10), 'eten', { wat: '', kok: 'moeke' }, 'dag');
+  d.lezer = { aan: true, lid: 'moeke' };
+  return Z.maakOverzicht(d, { vandaag: woensdag });
+}
+
+test('ochtendmelding voor de meekijker: alleen wat met haar gedeeld is', () => {
+  const ov = moekeOverzicht();
+  assert.deepEqual(L.meekijkerOchtendMelding(ov, woensdag), {
+    titel: 'Woensdag 2 december',
+    tekst: 'Ophalen: jij (12:05)\n16:00 Tandarts (Polly)\n18:00 Polly logeert (jij, Polly)'
+  });
+  assert.deepEqual(L.meekijkerOchtendMelding(ov, new Date(2026, 11, 7)), { titel: 'Maandag 7 december', tekst: 'Jij kookt: Lasagne' });
+  assert.match(L.meekijkerOchtendMelding(ov, new Date(2026, 11, 6)).tekst, /^Todo: Taart bakken \(jij\)$/);
+  assert.equal(L.meekijkerOchtendMelding(ov, new Date(2026, 11, 8)), null, 'niets gedeeld: geen melding');
+  assert.equal(L.meekijkerOchtendMelding({ v: 1, uit: true }, woensdag), null);
+  assert.equal(L.meekijkerOchtendMelding(null, woensdag), null);
+});
+
+test('ochtendmelding voor de meekijker: alleen vakantie is geen reden voor een melding', () => {
+  const ov = { v: 1, lid: 'moeke', leden: {}, dagen: { '2026-12-02': { vakantie: 'Kerstvakantie' } }, todos: [] };
+  assert.equal(L.meekijkerOchtendMelding(ov, woensdag), null);
+  ov.dagen['2026-12-02'].acts = [{ tijd: '', heleDag: true, titel: 'Uitstap', wie: [] }];
+  assert.deepEqual(L.meekijkerOchtendMelding(ov, woensdag), { titel: 'Woensdag 2 december', tekst: 'Geen school: Kerstvakantie\nUitstap' });
+});
+
+test('zaterdagherinnering: ingrediënten doorgeven voor de kookdagen van volgende week', () => {
+  const ov = moekeOverzicht();
+  const zaterdag = new Date(2026, 11, 5);
+  assert.deepEqual(L.kookHerinnering(ov, {}, zaterdag), {
+    titel: 'Je kookt 2 keer volgende week',
+    tekst: 'maandag 7 december (Lasagne)\ndonderdag 10 december\nGeef je ingrediënten door in de app, dan kunnen ze dit weekend boodschappen doen.'
+  });
+  // Al doorgegeven voor maandag: alleen donderdag nog
+  const al = { '2026-12-07': { gerecht: 'Lasagne', lijst: ['gehakt'] }, '2026-12-10': { gerecht: 'Soep', lijst: [] } };
+  assert.deepEqual(L.kookHerinnering(ov, al, zaterdag), {
+    titel: 'Je kookt donderdag 10 december (Soep)',
+    tekst: 'Geef je ingrediënten door in de app, dan kunnen ze dit weekend boodschappen doen.'
+  });
+  al['2026-12-10'].lijst = ['prei'];
+  assert.equal(L.kookHerinnering(ov, al, zaterdag), null, 'alles doorgegeven');
+  assert.equal(L.kookHerinnering(ov, {}, new Date(2026, 11, 4)), null, 'alleen op zaterdag');
+  assert.equal(L.kookHerinnering(ov, {}, new Date(2026, 11, 12)), null, 'volgende week kookt ze niet');
+});
+
+test('eigen herinnering van een ouder', () => {
+  assert.deepEqual(L.eigenBericht('  Turnzak   staat in de gang \n\n\n\nDank je ', 'Kris'),
+    { titel: 'Bericht van Kris', tekst: 'Turnzak staat in de gang \n\nDank je' });
+  assert.equal(L.eigenBericht('   ', 'Eva'), null);
+  assert.equal(L.eigenBericht('Hallo', '').titel, 'Bericht van het gezin');
+  assert.equal(L.eigenBericht('x'.repeat(500)).tekst.length, 300);
+});
