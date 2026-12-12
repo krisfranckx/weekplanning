@@ -279,6 +279,29 @@
     return [e.kok].concat(e.apart ? [e.apart.kok] : []).filter(Boolean);
   }
 
+  /**
+   * Welk deel van het avondeten iemand kookt: 'hoofd' (de gewone kok), 'apart' (de tweede kok bij
+   * opgesplitst avondeten) of null. Kookt die persoon allebei, dan telt het hoofdgerecht.
+   */
+  function kookDeel(eten, lidId) {
+    if (!eten || !lidId) return null;
+    if (eten.kok === lidId) return 'hoofd';
+    if (eten.apart && eten.apart.kok === lidId) return 'apart';
+    return null;
+  }
+
+  /**
+   * Het gerecht dat de meekijker (lidId) bij haar ingrediënten invulde, als naam gebruiken voor het
+   * deel dat zij kookt, als daar nog niets staat. Geeft een kopie van het eten terug.
+   */
+  function etenMetGerecht(eten, gerecht, lidId) {
+    const uit = Object.assign({}, eten);
+    if (eten.apart) uit.apart = Object.assign({}, eten.apart);
+    if (!gerecht) return uit;
+    if (kookDeel(eten, lidId) === 'apart') { if (!uit.apart.wat) uit.apart.wat = gerecht; } else if (!uit.wat) uit.wat = gerecht;
+    return uit;
+  }
+
   function sorteerOpTijd(lijst) {
     return lijst.slice().sort((a, b) => (a.tijd || '99:99').localeCompare(b.tijd || '99:99'));
   }
@@ -921,10 +944,11 @@
       const d = plusDagen(vandaag, i);
       const s = datumSleutel(d);
       const eten = ov.dagen[s] && ov.dagen[s].eten;
-      if (!eten || eten.kok !== ov.lid) continue;
+      const deel = kookDeel(eten, ov.lid);
+      if (!deel) continue;
       const x = lijsten && lijsten[s];
       if (x && Array.isArray(x.lijst) && x.lijst.length) continue;
-      const wat = eten.wat || (x && x.gerecht) || '';
+      const wat = (deel === 'apart' ? eten.apart.wat : eten.wat) || (x && x.gerecht) || '';
       open.push({ d: d, wat: wat });
     }
     if (!open.length) return null;
@@ -946,7 +970,7 @@
     DAGEN, DAGEN_KORT, MAANDEN, KLEUREN, DAGVELDEN,
     weekdagIndex, datumSleutel, vanSleutel, plusDagen, maandagVan, zelfdeDag,
     datumLang, datumKort, weekNummer,
-    maakId, standaardData, normaliseer, dagPlan, geldigEten, kokkenVan, apartTekst,
+    maakId, standaardData, normaliseer, dagPlan, geldigEten, kokkenVan, kookDeel, etenMetGerecht, apartTekst,
     zetVeld, herstelVeld, bewaarActiviteit, verwijderActiviteit, herstelActiviteit,
     ruimOudeAanpassingenOp, lid, verwijderLid, volgendeKleur, zetNamen, leesGezinLink,
     voegGerechtToe, verwijderGerecht, gerechtenLijst, zoekGerecht,

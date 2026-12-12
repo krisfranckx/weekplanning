@@ -4,7 +4,7 @@
 
   const L = window.Logica;
   const OPSLAG_SLEUTEL = 'weekplanning.v1';
-  const APP_VERSIE = '32 (7 dec 2026)';
+  const APP_VERSIE = '33 (12 dec 2026)';
   const AGENDA_SLEUTEL = 'weekplanning.agenda';
   const AGENDA_INTERVAL = 15 * 60 * 1000; // agenda hoogstens om de 15 minuten opnieuw ophalen
 
@@ -554,7 +554,7 @@
       // Opgesplitst: het blok valt in twee delen, elk met de kleur van zijn eigen kok.
       const ingr = ingredientenVoor(plan.datum);
       html += '<section class="kaart eten gesplitst"><div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2></div>' +
-        etenDelenHtml(Object.assign({}, plan.eten, { wat: plan.eten.wat || ingr.gerecht }), id => L.lid(staat.data, id),
+        etenDelenHtml(L.etenMetGerecht(plan.eten, ingr.gerecht, lezerInst().lid), id => L.lid(staat.data, id),
           ' data-actie="bewerk" data-veld="eten"', 'button') +
         ingredientenHtml(plan.datum) + '</section>';
     } else
@@ -639,7 +639,8 @@
         html += '<span class="wd-regel klein-grijs">' + ic('vinkje', 'mini') + todos.map(t => e(t.titel)).join(', ') + '</span>';
       }
       const ingr = ingredientenVoor(L.datumSleutel(datum));
-      html += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + etenKort(plan.eten, plan.eten.wat || ingr.gerecht, id => L.lid(staat.data, id)) +
+      const et = L.etenMetGerecht(plan.eten, ingr.gerecht, lezerInst().lid);
+      html += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + etenKort(et, et.wat, id => L.lid(staat.data, id)) +
         (ingr.lijst.length ? ' · ' + ic('winkel', 'mini') + ingr.lijst.length : '') + '</span>';
       html += '</span></button></li>';
     }
@@ -1378,10 +1379,17 @@
   }
 
   /** Bij de meekijker: ingrediënten doorgeven voor een dag waarop zij kookt. */
-  function bewerkIngredienten(sleutel, eten) {
+  function bewerkIngredienten(sleutel, eten, lidId) {
     const x = ingredientenVoor(sleutel);
+    // Als tweede kok (opgesplitst avondeten) maakt ze het aparte gerecht
+    const apart = L.kookDeel(eten, lidId) === 'apart';
+    const voorWie = apart ? (eten.apart.voor || []).map(id => {
+      const l = staat.lezer.overzicht.leden[id];
+      return l ? l.naam : '';
+    }).filter(Boolean) : [];
     const html = '<h2>' + ic('winkel') + 'Ingrediënten voor ' + e(L.datumKort(L.vanSleutel(sleutel))) + '</h2>' +
-      '<label class="veld">Wat maak je?<input type="text" name="gerecht" value="' + e(x.gerecht || (eten && eten.wat) || '') +
+      (apart ? '<p class="uitleg">Jij kookt het aparte gerecht' + (voorWie.length ? ' voor ' + e(voorWie.join(' en ')) : '') + '.</p>' : '') +
+      '<label class="veld">Wat maak je?<input type="text" name="gerecht" value="' + e(x.gerecht || (eten && (apart ? eten.apart.wat : eten.wat)) || '') +
       '" placeholder="bv. Lasagne" autocomplete="off"></label>' +
       '<label class="veld">Wat is er nodig? Eén per lijn<textarea name="lijst" rows="7" placeholder="500 g gehakt&#10;2 blikken tomaten&#10;lasagnebladen">' +
       e(x.lijst.join('\n')) + '</textarea></label>' +
@@ -1768,13 +1776,14 @@
     if (opTijd.length) html += '<section class="kaart lijst dag-todos"><ul class="todos">' + opTijd.map(t => lTodoRij(ov, t, false)).join('') + '</ul></section>';
     if (dag.eten) {
       const kok = ov.leden[dag.eten.kok];
-      const zelf = ov.lid && dag.eten.kok === ov.lid;
+      const zelf = !!L.kookDeel(dag.eten, ov.lid); // hoofdkok of, bij opgesplitst avondeten, tweede kok
       const ingr = ingredientenVoor(s);
-      const wat = dag.eten.wat || ingr.gerecht;
+      const metGerecht = L.etenMetGerecht(dag.eten, ingr.gerecht, ov.lid);
+      const wat = metGerecht.wat;
       const gesplitst = !!dag.eten.apart;
       html += (gesplitst
         ? '<div class="kaart eten gesplitst"><div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2></div>' +
-          etenDelenHtml(Object.assign({}, dag.eten, { wat: wat }), id => ov.leden[id] || null, '', 'div', staat.voorbeeld ? null : ov.lid)
+          etenDelenHtml(metGerecht, id => ov.leden[id] || null, '', 'div', staat.voorbeeld ? null : ov.lid)
         : '<div class="kaart eten' + (kok ? ' getint' : '') + '"' + (kok ? ' style="--kleur:' + e(kok.kleur) + '"' : '') + '>' +
           '<div class="kaart-kop"><span class="icoon">' + ic('bestek') + '</span><h2>Avondeten</h2>' + (kok ? '<span class="klein-grijs kookt">Kookt: ' + (zelf && !staat.voorbeeld ? 'jij' : e(kok.naam)) + '</span>' : '') + '</div>' +
           '<p class="groot">' + (wat ? e(wat) : '<span class="leeg-tekst">Nog niet beslist</span>') + '</p>') +
@@ -1810,10 +1819,11 @@
       if (dag.acts) regels += '<span class="wd-regel klein-grijs">' + ic('activiteit', 'mini') + dag.acts.map(a => e((a.tijd ? a.tijd + ' ' : '') + a.titel)).join(', ') + '</span>';
       if (todos.length) regels += '<span class="wd-regel klein-grijs">' + ic('vinkje', 'mini') + todos.map(t => e(t.titel)).join(', ') + '</span>';
       const ingr = ingredientenVoor(s);
+      const et = dag.eten && L.etenMetGerecht(dag.eten, ingr.gerecht, ov.lid);
       if (dag.eten && (dag.eten.wat || ingr.gerecht || ingr.lijst.length)) {
-        regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + etenKort(dag.eten, dag.eten.wat || ingr.gerecht || 'Avondeten', id => ov.leden[id] || null) +
+        regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + etenKort(et, et.wat || 'Avondeten', id => ov.leden[id] || null) +
           (ingr.lijst.length ? ' · ' + ic('winkel', 'mini') + ingr.lijst.length : '') + '</span>';
-      } else if (dag.eten && ov.lid && (dag.eten.kok === ov.lid || (dag.eten.apart && dag.eten.apart.kok === ov.lid))) {
+      } else if (dag.eten && L.kookDeel(dag.eten, ov.lid)) {
         regels += '<span class="wd-regel klein-grijs">' + ic('bestek', 'mini') + 'Jij kookt</span>';
       }
       html += (regels || '<span class="wd-regel klein-grijs">' + (s < ov.van || s > ov.tot ? 'Niet gedeeld' : '–') + '</span>') + '</span></button></li>';
@@ -2182,7 +2192,7 @@
         if (!isLezer()) break;
         const ov = staat.lezer.overzicht;
         const dag = ov && ov.dagen && ov.dagen[knop.dataset.datum];
-        if (dag && dag.eten) bewerkIngredienten(knop.dataset.datum, dag.eten);
+        if (dag && dag.eten && L.kookDeel(dag.eten, ov.lid)) bewerkIngredienten(knop.dataset.datum, dag.eten, ov.lid);
         break;
       }
       case 'lezer-link':

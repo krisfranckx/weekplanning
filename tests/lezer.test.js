@@ -225,6 +225,35 @@ test('zaterdagherinnering: ingrediënten doorgeven voor de kookdagen van volgend
   assert.equal(L.kookHerinnering(ov, {}, new Date(2026, 11, 12)), null, 'volgende week kookt ze niet');
 });
 
+test('zaterdagherinnering ook als tweede kok bij opgesplitst avondeten, op elke dag van de week', () => {
+  const d = gezin();
+  // Donderdag: Kris kookt pizza, Moeke maakt iets apart voor Eva
+  L.zetVeld(d, new Date(2026, 11, 10), 'eten', { wat: 'Pizza', kok: 'ouder1', apart: { wat: 'Soep', kok: 'moeke', voor: ['ouder2'] } }, 'dag');
+  d.lezer = { aan: true, lid: 'moeke' };
+  const ov = Z.maakOverzicht(d, { vandaag: woensdag });
+  const zaterdag = new Date(2026, 11, 5);
+  assert.deepEqual(L.kookHerinnering(ov, {}, zaterdag), {
+    titel: 'Je kookt donderdag 10 december (Soep)',
+    tekst: 'Geef je ingrediënten door in de app, dan kunnen ze dit weekend boodschappen doen.'
+  });
+  assert.equal(L.kookHerinnering(ov, { '2026-12-10': { gerecht: 'Soep', lijst: ['prei'] } }, zaterdag), null);
+});
+
+test('welk deel van het avondeten iemand kookt, en het doorgegeven gerecht op de juiste plaats', () => {
+  const eten = { wat: 'Pizza', kok: 'ouder1', apart: { wat: '', kok: 'moeke', voor: ['ouder2'] } };
+  assert.equal(L.kookDeel(eten, 'ouder1'), 'hoofd');
+  assert.equal(L.kookDeel(eten, 'moeke'), 'apart');
+  assert.equal(L.kookDeel(eten, 'ouder2'), null);
+  assert.equal(L.kookDeel(eten, null), null);
+  assert.equal(L.kookDeel({ wat: '', kok: 'moeke', apart: { kok: 'moeke' } }, 'moeke'), 'hoofd');
+  const met = L.etenMetGerecht(eten, 'Soep', 'moeke');
+  assert.equal(met.wat, 'Pizza');
+  assert.equal(met.apart.wat, 'Soep');
+  assert.equal(eten.apart.wat, '', 'origineel blijft ongewijzigd');
+  assert.equal(L.etenMetGerecht({ wat: '', kok: 'moeke' }, 'Lasagne', 'moeke').wat, 'Lasagne');
+  assert.equal(L.etenMetGerecht({ wat: 'Stoofvlees', kok: 'moeke' }, 'Lasagne', 'moeke').wat, 'Stoofvlees');
+});
+
 test('eigen herinnering van een ouder', () => {
   assert.deepEqual(L.eigenBericht('  Turnzak   staat in de gang \n\n\n\nDank je ', 'Kris'),
     { titel: 'Bericht van Kris', tekst: 'Turnzak staat in de gang \n\nDank je' });

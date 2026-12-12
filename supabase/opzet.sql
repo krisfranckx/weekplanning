@@ -668,7 +668,7 @@ end $$;
 
 -- 11. Ingrediënten die de meekijker doorgeeft (bv. Moeke kookt op maandag)
 -- De meekijker mag alleen deze lijst invullen, en alleen voor een dag waarop zij volgens het
--- overzicht van de ouders kookt. Ze kan verder nergens iets wijzigen. Ouders mogen ze ook aanpassen.
+-- overzicht van de ouders kookt (ook als tweede kok bij opgesplitst avondeten). Ze kan verder nergens iets wijzigen. Ouders mogen ze ook aanpassen.
 create table if not exists public.ingredienten (
   datum date primary key,
   gerecht text not null default '',
@@ -702,7 +702,11 @@ begin
     if not exists (
       select 1 from public.lezer_planning p
       where p.id = 1 and coalesce(p.data ->> 'lid', '') <> ''
-        and p.data -> 'dagen' -> (bewaar_ingredienten.datum::text) -> 'eten' ->> 'kok' = p.data ->> 'lid'
+        and p.data ->> 'lid' in (
+          p.data -> 'dagen' -> (bewaar_ingredienten.datum::text) -> 'eten' ->> 'kok',
+          -- of de tweede kok bij opgesplitst avondeten (sinds versie 33)
+          p.data -> 'dagen' -> (bewaar_ingredienten.datum::text) -> 'eten' -> 'apart' ->> 'kok'
+        )
     ) then
       raise exception 'Je kan alleen ingrediënten doorgeven voor een dag waarop jij kookt' using errcode = '42501';
     end if;
